@@ -1,0 +1,128 @@
+# =====================================================================================================
+#  TerraPulse settings - the ONE place for fixed variables. Edit here; restart the backend/scripts.
+#  Store settings define compatibility for on-demand cached products; changes create a new product key.
+#  Everything else (classification, seasons, UI, limits) applies immediately, with NO re-download.
+# =====================================================================================================
+
+[paths]
+data_dir = "data"                 # relative to the project folder, or an absolute path
+
+[cache]
+mode = "sparse"                   # cache only requested 1 km cells and months; never bootstrap all India
+
+[benchmark]
+# Manual benchmark AOI: never select an alternative location automatically.
+center_lat = 26.4931
+center_lon = 75.5736
+area_km2 = 10.0
+crs = "AUTO_UTM"
+start_year = 2017
+end_year = 2026
+new_dates_start_year = 2020
+new_dates_end_year = 2026
+
+[region]                          # Analysis and map extent
+boundary_file = "data/Shapefiles/INDIA_STATES.gpkg" # supported-area outline (bundled source; GeoPackage is EPSG:4326)
+center_lonlat = [75.30661345379696, 27.156714671842376]     # lon, lat
+size_km = 10                      # square of this side length around the centre
+map_padding_fraction = 0.15       # how far past the region the user may pan
+
+[grid]                            # [STORE]
+crs = "EPSG:7755"                 # Survey of India / India NSF Lambert Conformal Conic, metres
+pixel_size = 10                    # fixed 10 m pixel spacing
+origin_m = [4000000, 4000000]      # fixed and versioned national grid anchor
+cell_size_m = 1000                 # fixed 1 x 1 km grid cells
+version = "india_epsg7755_10m_v1"  # bump to invalidate incompatible cached products
+
+[data_source]                     # [STORE]
+provider = "gee"                 # GEE provider enabled
+gee_project_id = ""                # leave empty and set GEE_PROJECT_ID in .env (or the environment) to your Earth Engine Cloud project
+start_year = 2017
+max_cloud_percent = 60            # scenes with more scene-level cloud cover are not used
+valid_scl_classes = [4, 5, 6]     # 4 vegetation, 5 bare soil, 6 water. Everything else is masked
+gee_collection = "COPERNICUS/S2_SR_HARMONIZED"
+
+[ndvi]                            # [STORE]
+high_ndvi_threshold = 0.40        # per month we store how many valid observations exceed this
+
+[classification]                  # applied when a user runs an analysis (no re-download needed)
+max_ndvi_threshold = 0.45
+amplitude_threshold = 0.20
+min_ndvi_threshold = 0.40
+min_high_ndvi_observations = 2
+require_min_ndvi = false          # optional extra rule: also require min NDVI >= min_ndvi_threshold
+
+[water]                           # classification-only settings; threshold changes reuse monthly source metrics
+start_year = 2017
+prob_threshold = 0.40
+freq_threshold = 0.50
+min_monthly_observations = 2
+min_seasonal_valid_months = 1
+min_annual_valid_seasons = 3
+
+[seasons]                         # month numbers per season
+WN = [1, 2]
+SM = [3, 4, 5]
+MO = [6, 7, 8, 9]
+PM = [10, 11, 12]
+
+[processing]
+chunk_size = 512                  # Zarr spatial chunk
+compression_level = 5             # zstd
+partial_coverage_below = 0.90     # month is "partial" if fewer than this share of pixels have a valid observation
+read_retries = 2
+
+[limits]
+max_aoi_km2 = 10
+max_region_pixels = 80000000
+max_upload_mb = 5
+
+[climatology]
+api_base_url = "https://archive-api.open-meteo.com/v1/archive"
+timezone = "Asia/Kolkata"
+precipitation_model = "era5"
+temperature_model = "era5_land"
+precipitation_grid_spacing_degrees = 0.25
+temperature_grid_spacing_degrees = 0.1
+request_timeout_seconds = 60
+max_locations_per_request = 20
+
+[export]
+include_monthly_rasters = true    # ZIP bundle: one class GeoTIFF per month (many files for long periods)
+
+[server]
+host = "127.0.0.1"
+port = 8000
+origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+serve_frontend = false            # true: backend also serves the built frontend (scripts\start-production.ps1)
+
+[map]
+default_basemap = "Light"
+
+[[basemaps]]
+id = "Light"
+name = "Light"
+#url = "https://tiles.stadiamaps.com/tiles/{variant}/{z}/{x}/{y}{r}.png"
+#url ="https://basemaps.arcgis.com/arcgis/rest/services/World_Basemap_v2/VectorTileServer/title/{z}/{y}/{x}.png"
+url = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+subdomains = "abcd"
+max_zoom = 16
+# Zooming in past max_zoom switches to this basemap (must have a higher max_zoom)
+zoom_fallback = "satellite"
+attribution = "Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS user community"
+
+[[basemaps]]
+id = "osm"
+name = "OSM"
+url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+subdomains = "abc"
+max_zoom = 19
+attribution = "&copy; OpenStreetMap contributors"
+
+[[basemaps]]
+id = "satellite"
+name = "Satellite"
+url = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+subdomains = ""
+max_zoom = 18
+attribution = "Tiles &copy; Esri - Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community"

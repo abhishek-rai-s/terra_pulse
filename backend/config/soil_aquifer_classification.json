@@ -1,0 +1,230 @@
+{
+  "source": {
+    "soil": {
+      "path": "data/Shapefiles/INDIA_SOIL_TEXTURE.gpkg",
+      "layer": "INDIA_SOIL_TEXTURE",
+      "crs": "EPSG:32643",
+      "category_field": "DN",
+      "detail_field": "Description",
+      "label_field": "Soil_Texture"
+    },
+    "aquifer": {
+      "path": "data/Shapefiles/INDIA_AQUIFER.gpkg",
+      "layer": "INDIA_AQUIFER",
+      "crs": "EPSG:4326",
+      "principal_field": "Aquifer",
+      "major_field": "Sub_Aquifer"
+    },
+    "ae_subregion": {
+      "path": "data/Shapefiles/INDIA_AESR.gpkg",
+      "layer": "INDIA_AESR",
+      "crs": "EPSG:4326",
+      "category_field": "soil_type"
+    },
+    "analysis_crs": "EPSG:7755"
+  },
+  "soil_types": {
+    "Alluvial-derived Soils (with saline phases)": "#e9c46a",
+    "Brown Forest and Podzolic Soils": "#73513b",
+    "Brown and Red Hill Soils": "#a65e40",
+    "Coastal and Deltaic Alluvium derived Soils": "#78a8a0",
+    "Deep Black soils (with shallow and medium Black Soils as inclusion)": "#403c45",
+    "Desert (saline) Soils": "#d9b786",
+    "Grey Brown Soils": "#958b7e",
+    "Mixed Red and Black Soils": "#8f4850",
+    "Red and Yellow Soils": "#d18449",
+    "Red and lateritic Soils": "#b94732",
+    "Red loamy Soils": "#cf645b",
+    "Saline and Sodic Soils": "#b9a2c2",
+    "Shallow Black Soils (with medium and deep Black Soils as  inclusion)": "#66606c",
+    "Skeletal Soils": "#a5a58d",
+    "Tarai Soils": "#6d9668"
+  },
+  "soil_type_interpretations": {
+    "Alluvial-derived Soils (with saline phases)": "Developed from river-deposited sediments, with textures ranging from sandy to clayey. Generally productive, but some areas have salt accumulation that can affect crop growth.",
+    "Brown Forest and Podzolic Soils": "Found mainly in humid, forested hill regions. Usually acidic, with organic matter near the surface and nutrient loss through leaching under high rainfall.",
+    "Brown and Red Hill Soils": "Developed on hilly terrain from weathered rocks. Their depth and texture vary with slope and parent material, and they are often vulnerable to soil erosion.",
+    "Coastal and Deltaic Alluvium derived Soils": "Formed from river and coastal sediments in low-lying plains and deltas. Often fine-textured and moisture-retentive, but may experience waterlogging and salinity.",
+    "Deep Black soils (with shallow and medium Black Soils as inclusion)": "Deep, clay-rich soils, generally developed over basaltic rocks. They retain considerable moisture, swell when wet and develop deep cracks when dry.",
+    "Desert (saline) Soils": "Found in arid regions and characterised by limited moisture, low organic matter and often sandy textures. Salt accumulation can further restrict vegetation growth.",
+    "Grey Brown Soils": "Generally associated with dry to semi-arid environments. They have variable texture and moisture retention, with limited organic matter and possible accumulation of calcium carbonate.",
+    "Mixed Red and Black Soils": "Developed in transitional regions where red and black soil characteristics occur together. Texture, depth, drainage and moisture retention vary considerably across the landscape.",
+    "Red and Yellow Soils": "Formed through weathering of crystalline and metamorphic rocks. Their red or yellow colour comes from iron compounds, and they generally have low organic matter and variable natural fertility.",
+    "Red and lateritic Soils": "Developed under conditions of strong weathering and leaching, often in high-rainfall regions. Rich in iron and aluminium compounds, they are commonly acidic and may have low nutrient availability.",
+    "Red loamy Soils": "Developed from weathered crystalline rocks and contain a mixture of sand and clay. Generally well-drained, with moderate moisture retention and variable natural fertility.",
+    "Saline and Sodic Soils": "Contain excessive soluble salts or exchangeable sodium. Salinity affects water uptake by plants, while sodicity can damage soil structure and reduce water infiltration.",
+    "Shallow Black Soils (with medium and deep Black Soils as  inclusion)": "Clay-rich soils associated mainly with basaltic regions, but generally having limited soil depth. They retain moisture but offer restricted rooting space and can be affected by runoff and erosion.",
+    "Skeletal Soils": "Very shallow soils containing abundant rock fragments and stones. They have limited fine soil material, low water storage and restricted conditions for root development.",
+    "Tarai Soils": "Developed from river-borne sediments along the Himalayan foothills. Generally deep and moisture-retentive, with locally high groundwater levels and drainage-related limitations."
+  },
+  "land_cover_interpretations": {
+    "1": "Water: Permanent water bodies such as rivers, lakes, ponds, reservoirs and oceans.",
+    "2": "Trees: Dense, tall woody vegetation, including forests, plantations and mangroves.",
+    "3": "Flooded Vegetation: Vegetated areas mixed with surface water, including wetlands, marshes and rice paddies.",
+    "4": "Crops: Cultivated agricultural fields, including cereals, vegetables, pulses and fallow fields.",
+    "5": "Built Area: Human-made structures and impervious surfaces, including buildings, settlements, roads and infrastructure.",
+    "6": "Bare Ground: Exposed soil, rock or sand with little to no vegetation, including deserts and dry lake beds.",
+    "7": "Snow/Ice: Areas covered by persistent snow or ice, including glaciers and snowfields.",
+    "8": "Clouds: Areas obscured by clouds, where underlying land cover cannot be identified.",
+    "9": "Rangeland: Natural grasslands, shrublands, pastures and sparsely vegetated areas."
+  },
+  "soil": {
+    "categories": {
+      "0": {
+        "name": "Data Not Available",
+        "color": "#9ca3af",
+        "interpretation": "Soil texture information is unavailable. Soil properties cannot be interpreted for this area."
+      },
+      "1": {
+        "name": "Fine Texture",
+        "color": "#8c4a32",
+        "detailed_types": [
+          "Loamy clay",
+          "Clay",
+          "Sandy clay",
+          "Silty clay"
+        ],
+        "interpretation": "Clay-rich soil with high water retention and slow water infiltration. Water drains slowly, increasing the risk of waterlogging in poorly drained areas."
+      },
+      "2": {
+        "name": "Medium Texture",
+        "color": "#c69c4a",
+        "detailed_types": [
+          "Loam",
+          "Silt loam",
+          "Silt",
+          "Sandy loam"
+        ],
+        "interpretation": "Soil with a mixture of sand, silt and clay. It retains moisture while allowing water to drain, providing a balance between drainage and water storage."
+      },
+      "3": {
+        "name": "Coarse Texture",
+        "color": "#e5c66f",
+        "detailed_types": [
+          "Loamy sand",
+          "Sand"
+        ],
+        "interpretation": "Sand-dominated soil with rapid water infiltration and drainage. It retains less moisture, increasing the frequency of irrigation required to maintain soil moisture."
+      },
+      "4": {
+        "name": "Rocky and Non-Soil",
+        "color": "#6b7280",
+        "detailed_types": [
+          "Rocky",
+          "Built-up",
+          "Waterbody",
+          "Other non-soil categories"
+        ],
+        "interpretation": "Includes exposed rock, built-up surfaces and water bodies rather than a single soil type. Soil-based water-retention and infiltration characteristics are not applicable to this combined class."
+      }
+    },
+    "null": {
+      "name": "Null/Missing",
+      "color": "#d1d5db"
+    },
+    "unmapped": {
+      "name": "Unmapped Area",
+      "color": "#f3f4f6"
+    }
+  },
+  "aquifer": {
+    "principals": {
+      "Alluvium": {
+        "color": "#2563eb",
+        "interpretation": "Unconsolidated deposits of sand, silt, clay and gravel. Groundwater is stored in the pore spaces between sediment particles. Coarse sand and gravel layers transmit water more readily than clay layers."
+      },
+      "Laterite": {
+        "color": "#c2410c",
+        "interpretation": "Iron- and aluminium-rich weathered rock. Groundwater storage is associated with saturated weathered zones, particularly in valleys and low-lying areas."
+      },
+      "Basalt": {
+        "color": "#7c3aed",
+        "interpretation": "Volcanic rock in which groundwater occurs mainly in weathered, vesicular and fractured zones. Massive, unfractured basalt has limited groundwater storage."
+      },
+      "Sandstone": {
+        "color": "#b45309",
+        "interpretation": "Sedimentary rock in which groundwater is stored in connected pore spaces and fractures. Cementation, grain size and shale interbeds influence groundwater movement."
+      },
+      "Shale": {
+        "color": "#4b5563",
+        "interpretation": "Fine-grained sedimentary rock with low permeability. Groundwater movement is concentrated in fractures and associated permeable sandstone or limestone layers."
+      },
+      "Limestone": {
+        "color": "#0891b2",
+        "interpretation": "Carbonate rock in which groundwater moves through fractures, joints and solution cavities. Connected openings form the principal groundwater pathways."
+      },
+      "Granite": {
+        "color": "#ea580c",
+        "interpretation": "Crystalline hard rock with limited primary porosity. Groundwater is stored mainly in the weathered rock layer and connected fractures."
+      },
+      "Schist": {
+        "color": "#0f766e",
+        "interpretation": "Metamorphic hard rock. Groundwater occurs mainly in weathered zones, joints and fractures."
+      },
+      "Quartzite": {
+        "color": "#64748b",
+        "interpretation": "Hard, compact metamorphic rock with limited primary porosity. Groundwater occurrence is concentrated in weathered and fractured zones."
+      },
+      "Charnockite": {
+        "color": "#a855f7",
+        "interpretation": "Crystalline hard rock in which groundwater storage depends on the thickness of the weathered layer and the connectivity of fractures."
+      },
+      "Khondalites": {
+        "color": "#be185d",
+        "interpretation": "Metamorphic crystalline rock. Groundwater occurs mainly in weathered and fractured portions of the formation."
+      },
+      "Gneiss": {
+        "color": "#16a34a",
+        "interpretation": "Crystalline hard rock with limited primary porosity. Groundwater is stored in the weathered mantle and connected joints and fractures."
+      },
+      "Intrusive": {
+        "color": "#9333ea",
+        "interpretation": "Igneous rock formed below the Earth's surface. Groundwater occurrence is controlled by weathering, joints and fractures rather than the intact rock matrix."
+      },
+      "Basement Gneissic Complex": {
+        "color": "#65a30d",
+        "interpretation": "General description of crystalline basement rock supported only as a general classification interpretation."
+      },
+      "Unclassified": {
+        "color": "#9ca3af",
+        "interpretation": "The aquifer formation is not classified in the source dataset. No hydrogeological interpretation is assigned."
+      }
+    },
+    "major_interpretations": {
+      "Younger Alluvium": "Recent unconsolidated deposits of clay, silt, sand and calcareous concretions. Groundwater conditions depend on the thickness and arrangement of these sediment layers.",
+      "Older Alluvium": "Older sediment deposits containing silt, sand, gravel and lithomargic clay. Sand and gravel layers provide pathways for groundwater movement, while clay layers restrict flow.",
+      "Pebble / Gravel/ Bazada/ Kandi": "Coarse sedimentary deposits containing pebbles and gravel. Their groundwater characteristics depend on sediment sorting, clay content and saturation.",
+      "Coastal Alluvium": "Coastal deposits of sand, silt and clay. Groundwater conditions vary with sediment layering and proximity to the coast.",
+      "Valley Fills": "Sediments accumulated in valley depressions. Groundwater storage depends on deposit thickness, sediment composition and saturation.",
+      "Glacial Deposits": "Sediments deposited by glacial processes. Their groundwater characteristics depend on the proportions and arrangement of coarse and fine material.",
+      "Basic Rocks (Basalt)": "Basaltic volcanic rock. Groundwater occurrence is associated with weathered, vesicular and fractured portions.",
+      "Sandstone with Clay": "Sandstone interbedded with clay. Sandstone layers transmit water while clay layers restrict vertical movement.",
+      "Sandstone with Shale": "Alternating sandstone and shale formations. Groundwater movement depends on sandstone permeability and the arrangement of shale layers.",
+      "Limestone with Shale": "Interbedded limestone and shale. Groundwater pathways are influenced by fractures and solution openings in limestone and the presence of less permeable shale.",
+      "Marble": "Metamorphosed carbonate rock. Groundwater movement is associated with fractures and secondary openings.",
+      "Phyllite": "Metamorphic rock in which groundwater occurrence depends on weathering, joints and fractures.",
+      "Schist": "Metamorphic rock in which groundwater occurrence depends on weathering, joints and fractures.",
+      "Slate": "Metamorphic rock in which groundwater occurrence depends on weathering, joints and fractures."
+    },
+    "shade_palette": [
+      "#bfdbfe",
+      "#93c5fd",
+      "#60a5fa",
+      "#3b82f6",
+      "#2563eb",
+      "#1d4ed8"
+    ],
+    "null": {
+      "name": "Null/Missing",
+      "color": "#d1d5db"
+    },
+    "unclassified": {
+      "name": "Unclassified",
+      "color": "#9ca3af"
+    },
+    "unmapped": {
+      "name": "Unmapped Area",
+      "color": "#f3f4f6"
+    }
+  }
+}

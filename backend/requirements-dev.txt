@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest==9.1.1
+httpx==0.28.1
+# scripts/build_boundary_tiles.py (offline tile builder, not needed to run the app)
+pyarrow==26.0.0
+pmtiles==3.8.1

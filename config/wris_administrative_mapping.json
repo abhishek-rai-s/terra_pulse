@@ -1,0 +1,10 @@
+{
+  "state_aliases": {},
+  "district_aliases": [
+    {
+      "boundary_state": "Madhya Pradesh",
+      "boundary_district": "Narmadapuram",
+      "api_districts": ["Hoshangabad"]
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+{
+  "_about": "Single list of every source TerraPulse cites. The backend (terrapulse/references.py) and the frontend (src/lib/references.ts) read only from here. datasets: data the analyses use (name = how it is listed; aliases = other names the backend reports for it; data_url = machine-readable catalog where one exists). literature: methods, guidelines and papers (cite = in-text form; text = full reference; name = short name where a dashboard panel lists it). module_sources: which ids each dashboard module lists as its sources. report_credits: credit lines under report figures, each pointing at a dataset id; module says when the figure appears (maps = every report), and every credited dataset of a module in the run is listed in the report's reference annex. Data-fetching endpoints (STAC root, India-WRIS API, Open-Meteo archive API) stay in code and settings.toml.",
+
+  "datasets": {
+    "gem15": {
+      "name": "Google GEM-15 v1 Digital Terrain Model",
+      "url": "https://developers.google.com/earth-engine/datasets/catalog/projects_climate-and-sustainability_assets_gem-15_v1",
+      "data_url": "https://storage.googleapis.com/climate-and-sustainability/gem-15/stac/catalog.json",
+      "aliases": ["GEM-15"]
+    },
+    "sentinel2": {
+      "name": "Sentinel-2 Level-2A",
+      "url": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S2_SR_HARMONIZED"
+    },
+    "dynamic_world": {
+      "name": "Google Dynamic World V1",
+      "url": "https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1"
+    },
+    "esri_lulc": {
+      "name": "Esri 10 m annual LULC",
+      "url": "https://gee-community-catalog.org/projects/S2TSLULC/",
+      "aliases": ["Google Earth Engine / Esri 10 m annual LULC"]
+    },
+    "google_earth_engine": {
+      "name": "Google Earth Engine",
+      "url": "https://developers.google.com/earth-engine"
+    },
+    "open_meteo": {
+      "name": "Open-Meteo Historical Weather API",
+      "url": "https://open-meteo.com/en/docs/historical-weather-api",
+      "attribution": "Open-Meteo, CC BY 4.0",
+      "attribution_url": "https://open-meteo.com/en/licence"
+    },
+    "open_meteo_era5": {
+      "name": "Open-Meteo Historical Weather API · ERA5 reanalysis",
+      "url": "https://open-meteo.com/en/docs/historical-weather-api"
+    },
+    "open_meteo_era5_land": {
+      "name": "Open-Meteo Historical Weather API · ERA5-Land reanalysis",
+      "url": "https://open-meteo.com/en/docs/historical-weather-api"
+    },
+    "india_wris": {
+      "name": "India-WRIS",
+      "url": "https://indiawris.gov.in/wris/#/"
+    },
+
+    "india_wris_groundwater": {
+      "name": "India-WRIS Ground Water Level",
+      "url": "https://indiawris.gov.in/Dataset/Ground%20Water%20Level"
+    },
+    
+    "icar_aesr": {
+      "name": "ICAR agro-ecological sub-regions (INDIA_AESR)"
+    },
+    "esri_basemap": {
+      "name": "Esri",
+      "url": "https://www.esri.com/"
+    },
+    "openstreetmap": {
+      "name": "OpenStreetMap contributors",
+      "url": "https://www.openstreetmap.org/copyright"
+    },
+    "survey_of_india": {
+      "name": "Survey of India",
+      "url": "https://surveyofindia.gov.in/"
+    }
+  },
+
+  "literature": {
+    "imsd": { "cite": "NRSA, 1995", "text": "National Remote Sensing Agency (NRSA) (1995). Integrated Mission for Sustainable Development: Technical guidelines. Department of Space, Government of India, Hyderabad." },
+    
+    "cgwbPlan": { "cite": "CGWB, 2021", "text": "Central Ground Water Board (2021). Master plan for artificial recharge to groundwater in India – 2020. Ministry of Jal Shakti, Government of India.", "url": "https://cgwb.gov.in/cgwbpnm/public/uploads/documents/168613326251844776file.pdf" },
+    "cgwbManual": { "cite": "CGWB, 2007", "text": "Central Ground Water Board (2007). Manual on artificial recharge of ground water. Ministry of Water Resources, Government of India.", "url": "https://cgwb.gov.in/cgwbpnm/publication-detail/362" },
+    "shashikumar": { "cite": "Shashikumar et al., 2018", "text": "Shashikumar, B.N., Garg, V. and Nikam, B.R. (2018). Analytical hierarchy process for identification of suitable water harvesting site in geospatial environment. ISPRS Annals of the Photogrammetry, Remote Sensing and Spatial Information Sciences, IV-5, 189–196.", "url": "https://doi.org/10.5194/isprs-annals-IV-5-189-2018" },
+    "suhara": { "cite": "Suhara et al., 2022", "text": "Shaheemath Suhara, K.K., Ravikumar, V., Kannan, B. and Panneerselvam, S. (2022). Mapping the potential regions for the construction of cement concrete check dams using remote sensing and GIS. Journal of the Indian Society of Remote Sensing, 50(11), 2193–2208.", "url": "https://doi.org/10.1007/s12524-022-01591-y" },
+    "mbilinyi": { "cite": "Mbilinyi et al., 2007", "text": "Mbilinyi, B.P., Tumbo, S.D., Mahoo, H.F. and Mkiramwinyi, F.O. (2007). GIS-based decision support system for identifying potential sites for rainwater harvesting. Physics and Chemistry of the Earth, 32(15–18), 1074–1081." },
+    "mahmoud": { "cite": "Mahmoud et al., 2015", "text": "Mahmoud, S.H., Mohammad, F.S. and Alazba, A.A. (2015). Delineation of potential sites for rainwater harvesting structures using a GIS-based decision support system. Hydrology Research, 46(4).", "url": "https://doi.org/10.2166/nh.2014.054" },
+    "ahmedErbil": { "cite": "Ahmed et al., 2023", "text": "Ahmed, S.O., Bilgili, A.V., Cullu, M.A., Ernst, F., Abdullah, H., Hamad, T.A. and Aziz, B.S. (2023). Using geographic information systems and multi-criteria decision analysis to identify suitable locations for rainwater harvesting in Erbil Province, Iraq. Water, 15(23), 4093.", "url": "https://www.mdpi.com/2073-4441/15/23/4093" },
+    "ahmedReview": { "cite": "Ahmed, Jesson and Sharifi, 2023", "text": "Ahmed, S., Jesson, M. and Sharifi, S. (2023). Selection frameworks for potential rainwater harvesting sites in arid and semi-arid regions: a systematic literature review. Water, 15(15), 2782.", "url": "https://doi.org/10.3390/w15152782" },
+    "silva": { "cite": "Silva et al., 2025", "text": "Silva, F.F.C., Pacheco, F.A.L. and Fernandes, L.F.S. (2025). Methodologies for locating suitable areas for rainwater harvesting in arid regions: a review. Water, 17(10), 1500.", "url": "https://doi.org/10.3390/w17101500" },
+    "fewsNetIndia": { "cite": "FEWS NET, 2026", "text": "FEWS NET (Famine Early Warning Systems Network) (2026). India data book. Data Explorer Knowledge Base, FEWS NET Help Center. Last updated November 2026; accessed 13 December 2026.", "url": "https://help.fews.net/fde/v3/india-data-book" },
+    "doke": { "cite": "Doke et al., 2021", "text": "Doke, A.B., Zolekar, R.B., Patel, H. and Das, S. (2021). Geospatial mapping of groundwater potential zones using multi-criteria decision-making AHP approach in a hardrock basaltic terrain in India. Ecological Indicators, 127, 107685." },
+
+    "usdaSoilSurveyCh3": { "name": "USDA NRCS Soil Survey Manual - Chapter 3", "text": "USDA Natural Resources Conservation Service. Soil survey manual, Chapter 3: Examination and description of soil profiles. United States Department of Agriculture.", "url": "https://www.nrcs.usda.gov/sites/default/files/2022-09/SSM-ch3.pdf" },
+    "usdaAgronomy": { "name": "USDA NRCS National Agronomy Manual", "text": "USDA Natural Resources Conservation Service. National agronomy manual. United States Department of Agriculture.", "url": "https://www.nrcs.usda.gov/sites/default/files/2022-10/National-Agronomy-Manual.pdf" },
+    "faoSoilWater": { "name": "FAO Soil and Water", "text": "FAO. Soil and water [online resource]. Food and Agriculture Organization of the United Nations, Rome.", "url": "https://www.fao.org/4/R4082E/r4082e03.htm" },
+    "nbsslupTraining": { "name": "ICAR-NBSS&LUP Training Manual", "text": "ICAR-National Bureau of Soil Survey and Land Use Planning. Training manual. ICAR-NBSS&LUP, Nagpur.", "url": "https://icar-nbsslup.org.in/wp-content/uploads/2021/Training_manuals/NBSS%26LUP_TrainingManual.pdf" },
+    "nbsslup2023": { "name": "ICAR-NBSS&LUP Publications 2023", "text": "ICAR-National Bureau of Soil Survey and Land Use Planning (2023). Publications 2023. ICAR-NBSS&LUP, Nagpur.", "url": "https://icar-nbsslup.org.in/wp-content/uploads/2024/Publication/NBSS%26LUP_2023.pdf" },
+    "cgwbGec2015": { "name": "CGWB - Ground Water Resource Estimation Committee (GEC-2015)", "text": "Central Ground Water Board. Report of the Ground Water Resource Estimation Committee (GEC-2015): Methodology. Government of India.", "url": "https://cgwb.gov.in/cgwbpnm/public/uploads/documents/168621514943769050file.pdf" },
+    "cgwbDynamic2023": { "name": "CGWB - Dynamic Ground Water Resources of India, 2023", "text": "Central Ground Water Board (2023). Dynamic ground water resources of India, 2023. Ministry of Jal Shakti, Government of India.", "url": "https://cgwb.gov.in/cgwbpnm/public/uploads/documents/17014272111704550895file.pdf" }
+  },
+
+  "module_sources": {
+    "soil": ["india_wris", "usdaSoilSurveyCh3", "usdaAgronomy", "faoSoilWater", "nbsslupTraining", "nbsslup2023"],
+    "aquifer": ["india_wris", "cgwbGec2015", "cgwbDynamic2023"]
+  },
+
+  "report_credits": {
+    "lulc": { "label": "ESRI 10m Annual Land Cover (2017-2025)", "source": "esri_lulc", "module": "area_profile" },
+    "soil": { "label": "India-WRIS", "source": "india_wris", "module": "area_profile" },
+    "aquifer": { "label": "Central Ground Water Board (CGWB) / India-WRIS", "source": "india_wris", "module": "area_profile" },
+    "dtm": { "label": "Google GEM-15 Digital Terrain Model (15 m)", "source": "gem15", "module": "terrain" },
+    "era5": { "label": "Copernicus ERA5 via Open-Meteo", "source": "open_meteo_era5", "module": "climate" },
+    "era5Land": { "label": "Copernicus ERA5-Land via Open-Meteo", "source": "open_meteo_era5_land", "module": "climate" },
+    "era5Combined": { "label": "Copernicus ERA5 & ERA5-Land via Open-Meteo", "source": "open_meteo_era5", "module": "climate" },
+    "ndvi": { "label": "Sentinel-2 / TerraPulse NDVI Composite (10 m)", "source": "sentinel2", "module": "vegetation" },
+    "water": { "label": "Google Dynamic World (10 m)", "source": "dynamic_world", "module": "water" },
+    "groundwater": { "label": "India-WRIS / CGWB Groundwater Monitoring Network", "source": "india_wris_groundwater", "module": "groundwater" },
+    "boundaries": { "label": "Survey of India", "source": "survey_of_india", "module": "maps" },
+    "basemap": { "label": "Esri", "source": "esri_basemap", "module": "maps" },
+    "osm": { "label": "OpenStreetMap contributors", "source": "openstreetmap", "module": "maps" }
+  }
+}
