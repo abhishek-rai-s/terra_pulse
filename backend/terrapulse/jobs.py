@@ -18,7 +18,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     settings = load().ensure_dirs()
-    db = DB(settings.db_path)
+    db = DB(settings.database, wake_path=settings.worker_wake_path)
     if args.command == "list":
         jobs = db.list_jobs()
         if not jobs:

@@ -314,9 +314,10 @@ def test_coverage_api_aggregates_at_wide_zoom_instead_of_hiding_data(tmp_path):
     S = make_settings(tmp_path)
     app = create_app(S)
     db = app.state.db
-    for ix in range(4001):
-        db.put_cell_product(S.grid.version, f"{S.grid.version}_{ix}_0", "2020-01", S.store_hash,
-                            "valid", "unused.zarr", 10000, 10000, [], [], 0.1)
+    db.put_cell_products(S.grid.version, "2020-01", S.store_hash, [   # one batch: 4001 transactions are slow on PostgreSQL
+        {"cell_id": f"{S.grid.version}_{ix}_0", "status": "valid", "storage_path": "unused.zarr",
+         "covered_pixels": 10000, "valid_pixels": 10000, "scene_ids": [], "warnings": [], "seconds": 0.1}
+        for ix in range(4001)])
     response = TestClient(app).get("/api/coverage", params={"west": -180, "south": -90, "east": 180, "north": 90})
     assert response.status_code == 200, response.text
     payload = response.json()

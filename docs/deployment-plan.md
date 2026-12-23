@@ -177,9 +177,12 @@ allowance, and **scale-to-zero after ~5 min idle**.
   `.env.example`).
 
 ### Phase 1 — Accounts and infrastructure (½ day)
-- [ ] Create a Neon project in the region nearest the backend (e.g. AWS `ap-southeast-1`
-  Singapore, or the closest available to Mumbai). Create database `terrapulse` and copy the
-  **pooled** connection string.
+- [x] Create the Neon project (done 2026-12-23 with `neonctl`):
+  - project `terrapulse` (`patient-bonus-12701653`), AWS `ap-southeast-1` Singapore (Neon
+    has no Mumbai region), PostgreSQL 18
+  - database `terrapulse`, owner `terrapulse_owner`
+  - branches `main` (production) and `dev` (local testing)
+  - the pooled `dev` connection string is in the local `.env` as `DATABASE_URL`
 - [ ] Create the GCP service account, register it for Earth Engine, and download its key
   (store it as a secret, never in git).
 - [ ] Provision the backend VM or container host with a data volume of **≥ 25 GB**. Because
@@ -190,9 +193,16 @@ allowance, and **scale-to-zero after ~5 min idle**.
 - [ ] Create the Vercel project from the GitHub repo and set Root Directory to `frontend`.
 
 ### Phase 2 — Postgres support in code (2–4 days, on branch `feat/postgres`)
-- [ ] §3.1 steps 1–5: driver, adapter, baseline schema, SQL translation, queue claim
-- [ ] Worker idle back-off (§4)
-- [ ] Tests pass on SQLite and on Postgres
+- [x] §3.1 steps 1–5:
+  - `terrapulse/dbconn.py` gives one connection API over both databases: SQLite by default,
+    PostgreSQL when `DATABASE_URL` is set.
+  - `PG_BASELINE` in `db.py` is the Postgres schema.
+  - The SQL was rewritten to run on both databases.
+  - The job-queue claim is serialised by an advisory lock, matching `BEGIN IMMEDIATE`.
+- [x] Worker idle back-off (§4): an idle worker watches `data/database/worker.wake` (touched by
+  the API on every enqueue) and only queries Postgres every 60 s (`--idle-poll-seconds`).
+- [ ] Tests pass on SQLite and on Postgres. Postgres runs use `scripts\run-tests.ps1 -Postgres`
+  with `TERRAPULSE_TEST_DATABASE_URL`.
 
 ### Phase 3 — Containerise the backend (1 day, on branch `chore/docker`)
 - [ ] `Dockerfile`, `docker-compose.yml`, `.dockerignore` (exclude `data/`, `run_logs/`,

@@ -9,7 +9,7 @@ def size(p):
 
 def main():
     settings = load()
-    db = DB(settings.db_path)
+    db = DB(settings.database, wake_path=settings.worker_wake_path)
     products = db.list_cell_products(settings.store_hash)
     jobs = db.list_jobs()
     analyses = db.q("SELECT COUNT(*) AS n FROM analyses")[0]["n"]
