@@ -118,6 +118,15 @@ class Settings:
     @property
     def db_path(self): return self.data_dir / "database" / "terrapulse.sqlite"
     @property
+    def database(self):
+        """Where analyses, jobs and caches are indexed: DATABASE_URL (PostgreSQL) if set, else the SQLite file."""
+        from .dbconn import database_target
+        return database_target(self.db_path)
+    @property
+    def worker_wake_path(self):
+        """Touched when a job is queued so an idle worker starts it at once (see worker.py)."""
+        return self.data_dir / "database" / "worker.wake"
+    @property
     def boundary_path(self):
         p = Path(self.region.boundary_file); return p if p.is_absolute() else self.root / p
 
@@ -234,13 +243,13 @@ class Settings:
 def load(path: Path | None = None, overrides: dict | None = None) -> Settings:
     path = Path(path or DEFAULT_PATH)
     if not path.is_file(): raise SettingsError(f"settings file not found: {path}")
-    # Load only non-secret provider selectors from the local dotenv file. Credential
+    # Load provider selectors and DATABASE_URL from the local dotenv file. Google credential
     # material remains managed by ADC or GOOGLE_APPLICATION_CREDENTIALS.
     env_path = path.resolve().parents[1] / ".env"
     if env_path.is_file():
         for line in env_path.read_text(encoding="utf8").splitlines():
             key, sep, value = line.strip().partition("=")
-            if sep and key.strip() in ("GEE_PROJECT_ID", "GOOGLE_APPLICATION_CREDENTIALS", *PATH_ENV):
+            if sep and key.strip() in ("GEE_PROJECT_ID", "GOOGLE_APPLICATION_CREDENTIALS", "DATABASE_URL", *PATH_ENV):
                 os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
     try: raw = tomllib.loads(path.read_text(encoding="utf8"))
     except tomllib.TOMLDecodeError as e: raise SettingsError(f"settings.toml has a syntax error: {e}")

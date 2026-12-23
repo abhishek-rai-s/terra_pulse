@@ -1,6 +1,6 @@
 from __future__ import annotations
 import asyncio
-import datetime as dt, json, logging, math, os, re, sqlite3, threading, time
+import datetime as dt, json, logging, math, os, re, threading, time
 import hashlib
 import io
 from collections import OrderedDict
@@ -26,6 +26,7 @@ from .coverage import CoverageIndex
 from .analysis import ANALYSIS_SELECTIONS, AnalysisService, AnalysisError, HAVE, prepare, normalize_aoi, render_layer, layer_catalog, supported_aoi, analysis_thresholds
 from .cli import setup_logging
 from .db import DB, hash_json
+from .dbconn import DB_ERRORS
 from .public_access import PublicAccessMiddleware, public_mode_enabled
 from .dates import last_complete_label, months_between
 from .dem_cache import DemSettings
@@ -168,7 +169,7 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
             key, separator, value = line.strip().partition("=")
             if separator and key.strip() in ("OPEN_METEO_API_KEY", "OPEN_METEO_API_BASE_URL"):
                 os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
-    db = DB(S.db_path)
+    db = DB(S.database, wake_path=S.worker_wake_path)
     grid, store, _ = analysis_runtime(S, db)
     india_bounds = S.india_bounds_lonlat
     if india_bounds is None:
@@ -180,23 +181,23 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
     try:
         provider_config = OpenMeteoConfig.from_settings(climate_config)
         climate_bounds = india_bounds
-        precipitation = OpenMeteoService(S.db_path, S.data_dir, climate_bounds, provider_config,
+        precipitation = OpenMeteoService(S.database, S.data_dir, climate_bounds, provider_config,
             S.limits.max_aoi_km2, model=provider_config.precipitation_model,
             variables=("precipitation_sum",), grid_spacing_degrees=provider_config.precipitation_grid_spacing_degrees)
-        temperature = OpenMeteoService(S.db_path, S.data_dir, climate_bounds, provider_config,
+        temperature = OpenMeteoService(S.database, S.data_dir, climate_bounds, provider_config,
             S.limits.max_aoi_km2, model=provider_config.temperature_model,
             variables=("temperature_2m_mean", "temperature_2m_max", "temperature_2m_min",
                        *SOIL_MOISTURE_VARIABLES),
             grid_spacing_degrees=provider_config.temperature_grid_spacing_degrees)
         climatology = OpenMeteoClimateService(precipitation, temperature, seasons=S.seasons)
-    except (OSError, ValueError, sqlite3.Error) as exc:
+    except (OSError, ValueError, *DB_ERRORS) as exc:
         log.exception("Could not initialize Open-Meteo climatology module: %s", exc)
     app = FastAPI(title="TerraPulse", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(CORSMiddleware, allow_origins=list(S.server.origins), allow_methods=["GET", "POST"], allow_headers=["*"], expose_headers=["X-Bounds", "X-Legend"])
     if public_mode_enabled():
         app.add_middleware(PublicAccessMiddleware)
     app.state.S, app.state.db, app.state.svc, app.state.climatology = S, db, svc, climatology
-    groundwater = GroundwaterService(S.db_path, S.root / "data" / "Shapefiles" / "INDIA_DISTRICTS.gpkg",
+    groundwater = GroundwaterService(S.database, S.root / "data" / "Shapefiles" / "INDIA_DISTRICTS.gpkg",
                                     S.root / "config" / "wris_administrative_mapping.json", S.data_dir, grid,
                                     DemSettings.from_settings(S))
     app.state.groundwater = groundwater
@@ -312,8 +313,8 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
         lulc_latest = db.q(
             "SELECT MAX(month) AS month FROM cell_products "
             "WHERE product='area_profile' AND COALESCE(valid_pixels,0)>0 "
-            "AND EXISTS (SELECT 1 FROM json_each(scene_ids) WHERE value LIKE ?)",
-            (SOURCE_COLLECTION + "/%",)
+            "AND scene_ids LIKE ?",   # scene_ids is a JSON array of strings: match an element starting with the collection
+            ('%"' + SOURCE_COLLECTION + '/%',)
         ) if svc else []
         latest_lulc_year = lulc_latest[0]["month"][:4] if lulc_latest and lulc_latest[0]["month"] else None
         checked = latest_lulc_status["checked"]
@@ -456,7 +457,7 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
             return climatology.query(body.geometry, body.start_date, body.end_date, body.selected_month)
         except ValueError as exc:
             err(422, "invalid_climate_request", str(exc))
-        except sqlite3.Error as exc:
+        except DB_ERRORS as exc:
             log.exception("Open-Meteo AOI query failed: %s", exc)
             err(503, "climate_query_failed", "Could not query Open-Meteo data")
         except Exception as exc:
@@ -1140,13 +1141,13 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
         try:
             climate_revision = db.q("SELECT COUNT(*) AS n, MAX(month) AS latest FROM openmeteo_monthly")[0]
             climate_versions = db.q("SELECT dataset_id,dataset_version,retrieved_at FROM openmeteo_metadata ORDER BY dataset_id")
-        except sqlite3.Error:
+        except DB_ERRORS:
             climate_revision, climate_versions = {"n": 0, "latest": None}, []
         try:
             groundwater_revision = db.q("SELECT COUNT(*) AS n, MAX(month) AS latest FROM groundwater_monthly")[0]
             qc_revision = db.q("SELECT COALESCE(MAX(id),0) AS latest FROM groundwater_qc_audit")[0]["latest"]
             groundwater_versions = db.q("SELECT key,value FROM groundwater_metadata ORDER BY key")
-        except sqlite3.Error:
+        except DB_ERRORS:
             groundwater_revision, qc_revision, groundwater_versions = {"n": 0, "latest": None}, 0, []
         key_payload = {
             "aoi": geometry, "period": [batch["start_year"], batch["end_year"]],
@@ -1549,7 +1550,7 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
         out["aoi"] = json.loads(r["geometry"]); out["bbox"] = json.loads(r["bbox"]); return out
 
     @app.get("/api/analyses")
-    def analyses(limit: int = 20): return [public(r) for r in db.q("SELECT * FROM analyses ORDER BY rowid DESC LIMIT ?", (min(limit, 100),))]
+    def analyses(limit: int = 20): return [public(r) for r in db.q("SELECT * FROM analyses ORDER BY created DESC, id DESC LIMIT ?", (min(limit, 100),))]
 
     @app.get("/api/analyses/{aid}")
     def analysis(aid: str):
@@ -1894,7 +1895,7 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
             err(409, "not_ready", str(exc), dataset=exc.dataset)
         except (AnalysisError, ValueError) as exc:
             err(422, "download_failed", str(exc))
-        except (OSError, sqlite3.Error) as exc:
+        except (OSError, *DB_ERRORS) as exc:
             log.exception("Download bundle failed: %s", exc)
             err(500, "download_failed", "Could not build the download bundle.")
         return FileResponse(path, filename="terrapulse_download.zip", media_type="application/zip",

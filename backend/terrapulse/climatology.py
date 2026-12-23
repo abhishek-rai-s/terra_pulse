@@ -5,7 +5,6 @@ import calendar
 from contextlib import contextmanager
 import json
 import math
-import sqlite3
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -19,6 +18,7 @@ from shapely.ops import transform as transform_geometry
 
 from .climate_config import OpenMeteoConfig
 from . import references
+from .dbconn import connect, is_postgres
 
 _OPEN_METEO = references.entry("open_meteo")
 SOURCE_NAME = _OPEN_METEO["name"]
@@ -104,7 +104,7 @@ def _missing_spans(start: date, end: date, cached: set[str]):
 
 class OpenMeteoService:
     def __init__(self, db_path: Path, data_dir: Path, bounds: tuple[float, float, float, float], config: OpenMeteoConfig, max_aoi_km2: float = 3000, *, model: str | None = None, variables: tuple[str, ...] | None = None, grid_spacing_degrees: float | None = None):
-        self.db_path = Path(db_path)
+        self.db_path = db_path if is_postgres(db_path) else Path(db_path)   # SQLite file or PostgreSQL URL
         self.data_dir = Path(data_dir)
         self.bounds = tuple(float(value) for value in bounds)
         self.config = config
@@ -120,17 +120,10 @@ class OpenMeteoService:
 
     @contextmanager
     def _connect(self):
-        db = sqlite3.connect(self.db_path, timeout=30)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=30000")
-        try:
+        with connect(self.db_path) as db:
+            if db.sqlite:
+                db.execute("PRAGMA busy_timeout=30000")
             yield db
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
 
     def _initialize(self):
         with self._connect() as db:
@@ -201,7 +194,7 @@ class OpenMeteoService:
                 },
             }
             for table, columns in migrations.items():
-                existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+                existing = db.table_columns(table)
                 for column, declaration in columns.items():
                     if column not in existing:
                         db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
@@ -370,8 +363,8 @@ class OpenMeteoService:
                         if all_dates:
                             db.execute("INSERT INTO openmeteo_metadata VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
                                        "ON CONFLICT(dataset_id) DO UPDATE SET dataset_version=excluded.dataset_version,"
-                                       "retrieved_at=excluded.retrieved_at,coverage_start=MIN(coverage_start,excluded.coverage_start),"
-                                       "coverage_end=MAX(coverage_end,excluded.coverage_end),"
+                                       "retrieved_at=excluded.retrieved_at,coverage_start=CASE WHEN excluded.coverage_start<openmeteo_metadata.coverage_start THEN excluded.coverage_start ELSE openmeteo_metadata.coverage_start END,"
+                                       "coverage_end=CASE WHEN excluded.coverage_end>openmeteo_metadata.coverage_end THEN excluded.coverage_end ELSE openmeteo_metadata.coverage_end END,"
                                        "variables_json=excluded.variables_json,units_json=excluded.units_json",
                                        (self.model, self.model_version, self.model_version, "Open-Meteo Historical Weather API",
                                         _now(), min(all_dates), max(all_dates), json.dumps(list(self.variables)),
@@ -737,8 +730,8 @@ class OpenMeteoService:
             with self._connect() as db:
                 db.execute("INSERT INTO openmeteo_metadata VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
                            "ON CONFLICT(dataset_id) DO UPDATE SET retrieved_at=excluded.retrieved_at,"
-                           "coverage_start=MIN(coverage_start,excluded.coverage_start),"
-                           "coverage_end=MAX(coverage_end,excluded.coverage_end),"
+                           "coverage_start=CASE WHEN excluded.coverage_start<openmeteo_metadata.coverage_start THEN excluded.coverage_start ELSE openmeteo_metadata.coverage_start END,"
+                           "coverage_end=CASE WHEN excluded.coverage_end>openmeteo_metadata.coverage_end THEN excluded.coverage_end ELSE openmeteo_metadata.coverage_end END,"
                            "variables_json=excluded.variables_json,units_json=excluded.units_json",
                            (self.model, self.model_version, self.model_version, "Open-Meteo Historical Weather API",
                             _now(), start.isoformat(), effective_end.isoformat(), json.dumps(list(self.variables)),

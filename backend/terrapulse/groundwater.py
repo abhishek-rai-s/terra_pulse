@@ -22,6 +22,7 @@ from pyproj import CRS, Transformer
 import rasterio
 from shapely import transform as shapely_transform
 from shapely.geometry import Point, shape
+from .dbconn import connect as db_connect, is_postgres
 from . import references
 from .dates import month_bounds, months_between
 from .terrain_source import Gem15Catalog, GEM15_VERTICAL_DATUM
@@ -178,9 +179,12 @@ _QC_AUDIT_COLUMNS = "station_id,event_start,event_end,rule,category,affected_cou
 def _compact_qc_audit(db) -> bool:
     """One-time upgrade: merge per-reading audit rows into one row per station, rule and day, drop exact repeats
     of span events, and add the unique key later writes replace on. Returns True if any rows were merged."""
-    if "last_value" not in {row[1] for row in db.execute("PRAGMA table_info(groundwater_qc_audit)")}:
+    if "last_value" not in db.table_columns("groundwater_qc_audit"):
         db.execute("ALTER TABLE groundwater_qc_audit ADD COLUMN last_value REAL")
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (_QC_AUDIT_KEY_INDEX,)).fetchone():
+    if db.index_exists(_QC_AUDIT_KEY_INDEX):
+        return False
+    if db.postgres:   # PostgreSQL databases start new (no per-reading rows to merge): just add the key
+        db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {_QC_AUDIT_KEY_INDEX} ON groundwater_qc_audit(station_id, rule, event_start, event_end)")
         return False
     per_reading = ",".join(f"'{rule}'" for rule in PER_READING_QC_RULES)
     db.execute("DROP TABLE IF EXISTS temp.qc_audit_groups")
@@ -213,8 +217,11 @@ def _compact_qc_audit(db) -> bool:
 def _write_qc_audit(db, station_id, rule, category, event_start, event_end, affected_count, value, last_value,
                     action, reason):
     """Record a QC event. A repeat of the same station, rule and dates replaces the old row (and takes a new id,
-    so reports keyed on the latest audit id notice the change)."""
-    db.execute(f"INSERT OR REPLACE INTO groundwater_qc_audit({_QC_AUDIT_COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    so reports keyed on the latest audit id notice the change). Delete-then-insert does what SQLite's
+    INSERT OR REPLACE did, on PostgreSQL too; rows with no dates never conflict, as before."""
+    db.execute("DELETE FROM groundwater_qc_audit WHERE station_id=? AND rule=? AND event_start=? AND event_end=?",
+               (station_id, rule, event_start, event_end))
+    db.execute(f"INSERT INTO groundwater_qc_audit({_QC_AUDIT_COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                (station_id, event_start, event_end, rule, category, affected_count, value, last_value, action, reason,
                 dt.datetime.now(dt.timezone.utc).isoformat()))
 
@@ -274,15 +281,15 @@ class GroundwaterService:
               CREATE TABLE IF NOT EXISTS groundwater_metadata (
                 key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
-            columns = {row[1] for row in db.execute("PRAGMA table_info(groundwater_stations)")}
+            columns = db.table_columns("groundwater_stations")
             for name, kind in (("dem_source", "TEXT"), ("dem_resolution_m", "REAL"), ("dem_vertical_datum", "TEXT"),
                                ("dem_sample_method", "TEXT"), ("dem_sampled_at", "TEXT")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE groundwater_stations ADD COLUMN {name} {kind}")
-            monthly_columns = {row[1] for row in db.execute("PRAGMA table_info(groundwater_monthly)")}
+            monthly_columns = db.table_columns("groundwater_monthly")
             if "groundwater_elevation_m" not in monthly_columns:
                 db.execute("ALTER TABLE groundwater_monthly ADD COLUMN groundwater_elevation_m REAL")
-            station_columns = {row[1] for row in db.execute("PRAGMA table_info(groundwater_stations)")}
+            station_columns = db.table_columns("groundwater_stations")
             for name, kind in (("station_status", "TEXT NOT NULL DEFAULT 'active'"), ("exclusion_reason", "TEXT")):
                 if name not in station_columns:
                     db.execute(f"ALTER TABLE groundwater_stations ADD COLUMN {name} {kind}")
@@ -293,7 +300,7 @@ class GroundwaterService:
                 "groundwater_qc_profiles", "groundwater_qc_audit",
             )):
                 db.execute("INSERT INTO groundwater_metadata VALUES('processing_version', ?)", (GROUNDWATER_PROCESSING_VERSION,))
-        if compacted:
+        if compacted and not is_postgres(self.db_path):
             # Give the space freed by the compaction back to the disk; skipped if another process holds the database.
             try:
                 with closing(sqlite3.connect(self.db_path, timeout=5)) as db:
@@ -302,9 +309,10 @@ class GroundwaterService:
                 log.warning("Groundwater QC audit compacted; VACUUM skipped (%s). Space is reused by later writes.", exc)
 
     def connect(self):
-        db = sqlite3.connect(self.db_path, timeout=30)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
+        """``with service.connect() as db:`` commits (or rolls back) and closes; otherwise call close()."""
+        db = db_connect(self.db_path)
+        if db.sqlite:
+            db.execute("PRAGMA foreign_keys=ON")
         return db
 
     def _require_processing_version(self):
@@ -333,7 +341,7 @@ class GroundwaterService:
     def coverage_version(self):
         """Changes whenever the record of completed WRIS requests changes."""
         with closing(self.connect()) as db:
-            return tuple(db.execute("SELECT COUNT(*), MAX(updated_at), SUM(status='complete') FROM groundwater_coverage").fetchone())
+            return tuple(db.execute("SELECT COUNT(*), MAX(updated_at), SUM(CASE WHEN status='complete' THEN 1 ELSE 0 END) FROM groundwater_coverage").fetchone())
 
     def coverage_districts(self, bounds):
         """Return district geometries and months completely fetched for all WRIS groups."""
@@ -478,6 +486,7 @@ class GroundwaterService:
                     if check_cancelled:
                         check_cancelled()
                     missing = _uncovered_ranges(db, state, district, agency, start, end)
+                    db.commit()   # end the read before the slow India-WRIS requests
                     if not missing:
                         done_groups += 1
                         report()
@@ -526,8 +535,8 @@ class GroundwaterService:
                             db.execute("""INSERT INTO groundwater_stations(station_id,station_code,station_name,agency,state,district,latitude,longitude)
                               VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(station_id) DO UPDATE SET station_name=excluded.station_name,
                               agency=excluded.agency,state=excluded.state,district=excluded.district,
-                              dem_elevation_m=CASE WHEN latitude IS NOT excluded.latitude OR longitude IS NOT excluded.longitude THEN NULL ELSE dem_elevation_m END,
-                              elevation_status=CASE WHEN latitude IS NOT excluded.latitude OR longitude IS NOT excluded.longitude THEN 'not_sampled' ELSE elevation_status END,
+                              dem_elevation_m=CASE WHEN groundwater_stations.latitude IS DISTINCT FROM excluded.latitude OR groundwater_stations.longitude IS DISTINCT FROM excluded.longitude THEN NULL ELSE groundwater_stations.dem_elevation_m END,
+                              elevation_status=CASE WHEN groundwater_stations.latitude IS DISTINCT FROM excluded.latitude OR groundwater_stations.longitude IS DISTINCT FROM excluded.longitude THEN 'not_sampled' ELSE groundwater_stations.elevation_status END,
                               latitude=excluded.latitude,longitude=excluded.longitude""",
                               (station_id, station_code, row.get("stationName"), agency, state, district, lat, lon))
                             # Preserve datatype convention; contradictory signs are excluded.
@@ -571,7 +580,10 @@ class GroundwaterService:
                                 mean = float(values.mean())
                                 std = float(values.std(ddof=1))
                                 lower, upper = mean-3*std, mean+3*std
-                                db.execute("INSERT OR REPLACE INTO groundwater_qc_profiles VALUES(?,?,?,?,?,?,?,?)",
+                                db.execute("INSERT INTO groundwater_qc_profiles VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(station_id) DO UPDATE SET "
+                                           "sample_count=excluded.sample_count,mean_value=excluded.mean_value,std_value=excluded.std_value,"
+                                           "lower_3sigma=excluded.lower_3sigma,upper_3sigma=excluded.upper_3sigma,"
+                                           "profile_basis=excluded.profile_basis,updated_at=excluded.updated_at",
                                            (station_id,len(values),mean,std,lower,upper,"station historical observations",dt.datetime.now(dt.timezone.utc).isoformat()))
                             else:
                                 std = lower = upper = None
@@ -624,9 +636,10 @@ class GroundwaterService:
                               (station_id, month, mean, GEM15_VERTICAL_DATUM, "EGM96", mean, station_id, len(values), "qc_approved", confidence, codes))
                         daily_audit.write(db)
                         for window_start, window_end in missing:
-                            db.execute("INSERT OR REPLACE INTO groundwater_coverage VALUES(?,?,?,?,?,?,?)",
+                            db.execute("INSERT INTO groundwater_coverage VALUES(?,?,?,?,?,?,?) ON CONFLICT(state,district,agency,start_date,end_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",
                                        (state,district,agency,window_start,window_end,"complete",dt.datetime.now(dt.timezone.utc).isoformat()))
                         db.execute("RELEASE groundwater_refresh")
+                        db.commit()   # keep each finished group, also on PostgreSQL where RELEASE does not commit
                         savepoint_open = False
                     except GroundwaterCancelled:
                         if savepoint_open:
@@ -639,8 +652,9 @@ class GroundwaterService:
                             db.execute("RELEASE groundwater_refresh")
                         processed = processed_before
                         failures += 1
-                        db.execute("INSERT OR REPLACE INTO groundwater_coverage VALUES(?,?,?,?,?,?,?)",
+                        db.execute("INSERT INTO groundwater_coverage VALUES(?,?,?,?,?,?,?) ON CONFLICT(state,district,agency,start_date,end_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",
                                    (state,district,agency,start,end,"failed: "+str(exc)[:400],dt.datetime.now(dt.timezone.utc).isoformat()))
+                        db.commit()
                     done_groups += 1
                     report()
         return {"districts": len(districts), "observations_updated": processed, "failed_requests": failures}
