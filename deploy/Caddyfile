@@ -1,0 +1,15 @@
+# HTTPS in front of TerraPulse. Caddy gets and renews the Let's Encrypt certificate itself;
+# TERRAPULSE_DOMAIN's DNS record must point at this server and ports 80/443 must be open.
+{$TERRAPULSE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:8000 {
+		# analysis runs, ZIP bundles and PDF export can take minutes
+		transport http {
+			read_timeout 15m
+			write_timeout 15m
+		}
+	}
+	request_body {
+		max_size 10MB
+	}
+}

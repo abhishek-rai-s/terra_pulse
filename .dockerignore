@@ -1,0 +1,22 @@
+# Keep the build context small and free of secrets: data is mounted at run time, never baked in.
+.git
+.env
+.env.*
+!.env.example
+.share
+.venv
+venv
+data
+run_logs
+secrets
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+.tmp-pytest-*
+**/.tmp-pytest-*
+frontend/node_modules
+frontend/dist
+.vscode
+.idea
+*.bat
+requirements.txt
