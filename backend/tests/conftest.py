@@ -25,28 +25,31 @@ if _TEST_PG_URL:
 
     from terrapulse import dbconn
 
-    _SCHEMA = "pytest_" + uuid.uuid4().hex[:10]
+    # Like the SQLite files under each test's tmp_path, every test gets a schema no earlier test used: after each
+    # test DATABASE_URL moves to a new, empty schema. A database opened by a module-scoped fixture keeps its own
+    # schema for the whole module. All of them are dropped at the end of the run.
+    _SCHEMAS: list[str] = []
     _SEP = "&" if "?" in _TEST_PG_URL else "?"
-    os.environ["DATABASE_URL"] = f"{_TEST_PG_URL}{_SEP}options={quote('-csearch_path=' + _SCHEMA)}"
-    _EMPTY_SCHEMA = f"""DO $$ DECLARE names text; BEGIN
-        SELECT string_agg(quote_ident(schemaname) || '.' || quote_ident(tablename), ', ') INTO names FROM pg_tables
-         WHERE schemaname = '{_SCHEMA}' AND tablename <> 'schema_version';
-        IF names IS NOT NULL THEN EXECUTE 'TRUNCATE ' || names || ' RESTART IDENTITY CASCADE'; END IF;
-    END $$"""
+
+    def _use_new_schema():
+        name = "pytest_" + uuid.uuid4().hex[:10]
+        with psycopg.connect(_TEST_PG_URL, autocommit=True) as connection:
+            connection.execute(f"CREATE SCHEMA {name}")
+        _SCHEMAS.append(name)
+        os.environ["DATABASE_URL"] = f"{_TEST_PG_URL}{_SEP}options={quote('-csearch_path=' + name)}"
 
     @pytest.fixture(scope="session", autouse=True)
-    def _postgres_schema():
-        with psycopg.connect(_TEST_PG_URL, autocommit=True) as connection:
-            connection.execute(f"CREATE SCHEMA {_SCHEMA}")
+    def _postgres_schemas():
+        _use_new_schema()
         try:
             yield
         finally:
             dbconn.close_pools()
             with psycopg.connect(_TEST_PG_URL, autocommit=True) as connection:
-                connection.execute(f"DROP SCHEMA {_SCHEMA} CASCADE")
+                for name in _SCHEMAS:
+                    connection.execute(f"DROP SCHEMA IF EXISTS {name} CASCADE")
 
     @pytest.fixture(autouse=True)
-    def _empty_postgres_tables(_postgres_schema):
-        with psycopg.connect(_TEST_PG_URL, autocommit=True) as connection:
-            connection.execute(_EMPTY_SCHEMA)
+    def _fresh_postgres_schema_afterwards(_postgres_schemas):
         yield
+        _use_new_schema()
