@@ -1,0 +1,57 @@
+# TerraPulse on one server: API (serving the frontend too) + job worker, sharing ./data.
+#
+#   docker compose up -d --build                   # API on http://localhost:8000
+#   TERRAPULSE_DOMAIN=app.example.org docker compose --profile https up -d --build   # + Caddy with HTTPS
+#
+# Configuration comes from .env next to this file (see .env.example): DATABASE_URL (Neon) or nothing for
+# SQLite in ./data/database, GEE_PROJECT_ID, TERRAPULSE_PUBLIC_MODE / TERRAPULSE_ACCESS_CODE, Open-Meteo keys.
+# Put the Earth Engine service-account key at ./secrets/gee-service-account.json.
+
+x-terrapulse: &terrapulse
+  build: .
+  image: terrapulse:latest
+  env_file: .env
+  environment:
+    GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gee-service-account.json
+    DATA_DIR: ""          # use /app/data (the volume), whatever .env says for local runs
+    CACHE_DIR: ""
+    RUN_LOGS_DIR: /app/data/run_logs
+  volumes:
+    - ./data:/app/data
+    - ./secrets/gee-service-account.json:/run/secrets/gee-service-account.json:ro
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *terrapulse
+    command: ["python", "-m", "terrapulse.serve", "--with-frontend"]
+    ports:
+      - "${TERRAPULSE_BIND:-127.0.0.1}:8000:8000"   # loopback only; Caddy (or an SSH tunnel) reaches it
+
+  worker:
+    <<: *terrapulse
+    command: ["python", "-m", "terrapulse.worker"]
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_started
+
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    environment:
+      TERRAPULSE_DOMAIN: ${TERRAPULSE_DOMAIN:?set TERRAPULSE_DOMAIN to the public host name}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
