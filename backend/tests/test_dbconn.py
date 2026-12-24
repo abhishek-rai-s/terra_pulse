@@ -32,6 +32,40 @@ def test_every_sqlite_migration_has_a_postgresql_form():
     assert len(MIGRATIONS) == PG_BASELINE_VERSION + len(PG_MIGRATIONS)
 
 
+def test_only_dropped_connections_are_retried(monkeypatch):
+    psycopg = pytest.importorskip("psycopg")
+    monkeypatch.setattr(dbconn, "RETRY_DELAYS", (0, 0))
+    assert dbconn.connection_lost(psycopg.OperationalError("server closed the connection unexpectedly"))
+    assert dbconn.connection_lost(psycopg.errors.AdminShutdown("terminating connection"))
+    assert not dbconn.connection_lost(psycopg.errors.SerializationFailure("could not serialize"))
+    assert not dbconn.connection_lost(psycopg.errors.UniqueViolation("duplicate key"))
+    assert not dbconn.connection_lost(ValueError("not a database error"))
+
+    calls = []
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise psycopg.OperationalError("the connection is lost")
+        return "ok"
+    assert dbconn.retry_on_lost_connection(flaky) == "ok" and len(calls) == 3
+
+    calls.clear()
+    def always_lost():
+        calls.append(1)
+        raise psycopg.OperationalError("the connection is lost")
+    with pytest.raises(psycopg.OperationalError):
+        dbconn.retry_on_lost_connection(always_lost)
+    assert len(calls) == 3
+
+    calls.clear()
+    def bad_sql():
+        calls.append(1)
+        raise psycopg.errors.UniqueViolation("duplicate key")
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        dbconn.retry_on_lost_connection(bad_sql)
+    assert len(calls) == 1
+
+
 def test_idle_worker_wakes_when_a_job_is_queued(tmp_path):
     wake = tmp_path / "worker.wake"
     clock = {"now": 0.0}

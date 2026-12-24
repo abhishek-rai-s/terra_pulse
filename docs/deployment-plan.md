@@ -84,7 +84,7 @@ Changes:
 1. **Add a `Dockerfile`** (Python 3.12-slim base):
    - install `backend/requirements.txt`, which already has manylinux wheels for
      rasterio/pyproj/shapely/pyogrio
-   - run `playwright install --with-deps chromium` for PDF export
+   - run `playwright install --with-deps --only-shell chromium` for PDF export
    - copy `backend/`, `config/`, `scripts/build_boundary_tiles.py`
 2. **Add `docker-compose.yml`** with two services from the same image:
    - `api`: `python -m terrapulse.serve`

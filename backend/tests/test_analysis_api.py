@@ -399,7 +399,7 @@ def test_pdf_endpoint_reports_missing_browser_with_install_guidance(tmp_path, mo
     response = TestClient(app).post("/api/reports/pdf", json={"batch_id": "report-api"})
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "pdf_browser_unavailable"
-    assert "playwright install chromium" in response.json()["detail"]["message"]
+    assert "playwright install --only-shell chromium" in response.json()["detail"]["message"]
 
 
 @pytest.mark.parametrize("selection", [[], ["unknown"], ["water", "water"]])

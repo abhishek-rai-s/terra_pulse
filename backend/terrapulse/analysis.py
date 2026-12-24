@@ -827,13 +827,23 @@ class AnalysisService:
         active_stage_id = None
         active_stage = None
         reported_at = 0.0
+        report_cost = 0.0
         def prog(stage, i, n, label):
-            nonlocal active_stage_id, active_stage, reported_at
-            # A large area reports tens of thousands of cell checks and each report is a database write,
-            # so steps of one stage are recorded at most twice a second.
-            if stage == active_stage and stage != "cache" and i < n and time.monotonic() - reported_at < 0.5:
+            nonlocal active_stage_id, active_stage, reported_at, report_cost
+            # A large area reports tens of thousands of cell checks and each report is a cancellation read and a
+            # database write, so steps of one stage are recorded at most twice a second; and, on a distant
+            # database where one report takes several round trips, at most every four report-durations, so
+            # reporting stays a small share of the run.
+            if (stage == active_stage and stage != "cache" and i < n
+                    and time.monotonic() - reported_at < max(0.5, 4 * report_cost)):
                 return
             reported_at = time.monotonic()
+            try:
+                _report(stage, i, n, label)
+            finally:
+                report_cost = time.monotonic() - reported_at
+        def _report(stage, i, n, label):
+            nonlocal active_stage_id, active_stage
             if self.db.cancellation_requested(aid): raise JobCancelled("Cancelled from terminal.")
             if stage == "cache":
                 self._active_gee_operations += 1

@@ -56,3 +56,10 @@ reports/*.pdf
 
 # --- Deployment secrets (Earth Engine service-account key for docker compose) ---
 secrets/
+
+# --- Local leftovers that must never be committed ---
+# A pip freeze of a whole workstation (UTF-16) made Vercel detect a FastAPI app; backend/requirements.txt is the real list.
+/requirements.txt
+# Archives of the project folder
+*.rar
+*.zip
