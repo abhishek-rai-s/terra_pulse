@@ -28,9 +28,11 @@ WORKDIR /app
 # build interrupted by a network error resumes instead of downloading everything again.
 COPY backend/requirements.txt backend/requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r backend/requirements.txt
-# Chromium and its system libraries, for PDF export (Playwright's bundled Node needs libatomic1 first).
-RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
- && python -m playwright install --with-deps chromium \
+# Chromium headless shell and its system libraries, for PDF export (Playwright's bundled Node needs libatomic1
+# first). Headless launches use only the shell, so the full browser (~450 MB more) is not installed.
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries \
+ && apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+ && python -m playwright install --with-deps --only-shell chromium \
  && rm -rf /var/lib/apt/lists/*
 
 COPY backend/terrapulse backend/terrapulse

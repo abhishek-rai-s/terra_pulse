@@ -18,6 +18,13 @@ def test_local_playwright_browser_uses_matching_revision_and_respects_override(t
     local.parent.mkdir(parents=True)
     local.touch()
     assert local_playwright_chromium(str(default)) == str(local)
+    shell = (tmp_path / "playwright-browsers" / "chromium_headless_shell-1255" / "chrome-headless-shell-win64"
+             / "chrome-headless-shell.exe")
+    shell.parent.mkdir(parents=True)
+    shell.touch()
+    assert local_playwright_chromium(str(default)) == str(shell)
+    local.unlink()
+    assert local_playwright_chromium(str(default)) == str(shell)
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "custom"))
     assert local_playwright_chromium(str(default)) is None
 

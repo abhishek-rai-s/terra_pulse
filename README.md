@@ -63,14 +63,16 @@ The Summary report presents saved outputs in seven chapters: Area Profile; Terra
 
 ```powershell
 $env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path (Resolve-Path .venv).Path 'playwright-browsers')
-.venv\Scripts\python.exe -m playwright install chromium
+.venv\Scripts\python.exe -m playwright install --only-shell chromium
 ```
+
+`--only-shell` installs just the Chromium headless shell (about 290 MB), which renders the same PDF as the full browser; the full browser adds about 450 MB and is not needed. An existing `chromium-<revision>` folder from an earlier full install can be deleted once `chromium_headless_shell-<revision>` is present.
 
 The **Full report** site-name dialog is a floating window styled like **Download**. Enter a name and choose **Open report**, or dismiss it with **Cancel**, the close button, Escape, or a click outside the window.
 
 Report maps sit to the right of their explanatory paragraphs; charts and tables occupy centered rows. Narrative paragraphs, prose lists and definitions use the shared `.report-runner-text` class. This layout also applies to PDF/print, while narrow screens stack paragraphs above maps.
 
-When `PLAYWRIGHT_BROWSERS_PATH` is unset, PDF export also checks for the matching Chromium version under `.venv\playwright-browsers`. If the browser is installed elsewhere, set `PLAYWRIGHT_BROWSERS_PATH` in the same PowerShell session before starting the backend (for example, before `.\scripts\start-backend.ps1`). An explicitly configured path takes precedence.
+When `PLAYWRIGHT_BROWSERS_PATH` is unset, PDF export also checks for the matching Chromium version under `.venv\playwright-browsers`, preferring the headless shell. If the browser is installed elsewhere, set `PLAYWRIGHT_BROWSERS_PATH` in the same PowerShell session before starting the backend (for example, before `.\scripts\start-backend.ps1`). An explicitly configured path takes precedence.
 
 In development, keep the Vite frontend running at `http://127.0.0.1:5173` while exporting. If it uses another URL, set `TERRAPULSE_PRINT_FRONTEND_URL`. Production export uses the frontend served by FastAPI. The PDF includes a linked contents page with page numbers extracted from the rendered document. When opened from the analysis panel, the report uses its chart width to preserve the panel chart proportions in both the web view and PDF; direct report links use a 600-pixel reference width.
 

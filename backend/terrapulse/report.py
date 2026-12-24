@@ -129,14 +129,25 @@ ELEMENT_REGISTER = {
 
 
 def local_playwright_chromium(default_executable: str) -> str | None:
-    """Use the matching venv browser when Playwright has no explicit browser path."""
+    """Use the matching venv browser when Playwright has no explicit browser path.
+
+    Prefers the headless shell (`playwright install --only-shell chromium`, about 290 MB), which is what
+    Playwright itself launches headless and renders the same PDF; falls back to a full Chromium of the
+    same revision for older setups.
+    """
     if "PLAYWRIGHT_BROWSERS_PATH" in os.environ:
         return None
     executable = Path(default_executable)
     revision = next((parent for parent in executable.parents if re.fullmatch(r"chromium-\d+", parent.name)), None)
     if revision is None:
         return None
-    local = Path(sys.prefix) / "playwright-browsers" / executable.relative_to(revision.parent)
+    browsers = Path(sys.prefix) / "playwright-browsers"
+    shell_dir = browsers / revision.name.replace("chromium-", "chromium_headless_shell-")
+    shell = next((p for p in sorted(shell_dir.glob("*/chrome-headless-shell*"))
+                  if p.name in ("chrome-headless-shell", "chrome-headless-shell.exe") and p.is_file()), None)
+    if shell:
+        return str(shell)
+    local = browsers / executable.relative_to(revision.parent)
     return str(local) if local.is_file() else None
 
 

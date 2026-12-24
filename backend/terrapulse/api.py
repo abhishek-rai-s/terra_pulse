@@ -1275,7 +1275,7 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
                         from playwright.async_api import Error as PlaywrightError, async_playwright
                     except ImportError:
                         err(503, "pdf_renderer_unavailable",
-                            "PDF export needs Playwright and Chromium. In PowerShell, install backend requirements with `.venv\\Scripts\\python.exe -m pip install -r backend\\requirements.txt`, set PLAYWRIGHT_BROWSERS_PATH to the project's `.venv\\playwright-browsers`, install Chromium with `.venv\\Scripts\\python.exe -m playwright install chromium`, then start the backend in that same session. Browser print remains available.")
+                            "PDF export needs Playwright and Chromium. In PowerShell, install backend requirements with `.venv\\Scripts\\python.exe -m pip install -r backend\\requirements.txt`, set PLAYWRIGHT_BROWSERS_PATH to the project's `.venv\\playwright-browsers`, install Chromium with `.venv\\Scripts\\python.exe -m playwright install --only-shell chromium`, then start the backend in that same session. Browser print remains available.")
                     if S.server.serve_frontend:
                         frontend_base = f"http://127.0.0.1:{S.server.port}"
                     else:
@@ -1356,7 +1356,7 @@ def create_app(S: Settings | None = None, today: dt.date | None = None) -> FastA
                         log.exception("Could not render report PDF for batch %s", body.batch_id)
                         if isinstance(exc, PlaywrightError) and "Executable doesn't exist" in str(exc):
                             err(503, "pdf_browser_unavailable",
-                                "Chromium is not installed in the configured Playwright browser location. Install it with `.venv\\Scripts\\python.exe -m playwright install chromium` or set PLAYWRIGHT_BROWSERS_PATH to the installed browser directory, then restart the backend.")
+                                "Chromium is not installed in the configured Playwright browser location. Install it with `.venv\\Scripts\\python.exe -m playwright install --only-shell chromium` or set PLAYWRIGHT_BROWSERS_PATH to the installed browser directory, then restart the backend.")
                         err(502, "pdf_render_failed",
                             "PDF rendering failed. Use the report's browser print fallback or retry after checking the Chromium setup.")
         return FileResponse(pdf_path, filename=filename, media_type="application/pdf",
