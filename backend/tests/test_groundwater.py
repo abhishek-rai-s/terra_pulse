@@ -567,6 +567,85 @@ def test_changed_station_coordinates_invalidate_derived_elevations(tmp_path, mon
     assert tuple(historical) == (4, None)
 
 
+def test_station_that_moves_and_moves_back_in_one_batch_loses_its_dem_sample(tmp_path, monkeypatch):
+    service = GroundwaterService(tmp_path / "groundwater.sqlite", "missing.gpkg", "missing.json",
+                                 tmp_path / "data", SimpleNamespace(version="test_grid"))
+    station_id = hashlib.sha1(b"cgwb|S1").hexdigest()[:20]
+    with service.connect() as db:
+        db.execute("""INSERT INTO groundwater_stations(station_id,station_code,latitude,longitude,
+                      dem_elevation_m,elevation_status,dem_vertical_datum) VALUES(?,?,?,?,?,?,?)""",
+                   (station_id, "S1", 23.25, 77.40, 100, "valid", "EGM96"))
+    monkeypatch.setattr(service, "_districts", lambda _geom: [("State", "District", "State", "District")])
+    monkeypatch.setattr(service, "_api_rows", lambda *_args: [
+        {"stationCode": "S1", "datatypeCode": "HGZ", "dataValue": 7, "latitude": 23.25, "longitude": lon,
+         "dataTime": f"2023-01-{day:02d}"} for day, lon in ((10, 77.41), (20, 77.40))])
+    geom = box(77.39, 23.24, 77.41, 23.26).__geo_interface__
+    assert service.refresh(geom, 2023, 2023)["failed_requests"] == 0
+    with service.connect() as db:
+        station = db.execute("SELECT latitude,longitude,dem_elevation_m,elevation_status FROM groundwater_stations").fetchone()
+    assert tuple(station) == (23.25, 77.40, None, "not_sampled")
+
+
+def test_refresh_holds_no_connection_during_wris_requests(tmp_path, monkeypatch):
+    from terrapulse import groundwater
+
+    service = GroundwaterService(tmp_path / "groundwater.sqlite", "missing.gpkg", "missing.json",
+                                 tmp_path / "data", SimpleNamespace(version="test_grid"))
+    open_connections = []
+    real_connect = groundwater.db_connect
+
+    def tracked_connect(target):
+        connection = real_connect(target)
+        real_close = connection.close
+        open_connections.append(connection)
+        def close():
+            if connection in open_connections:
+                open_connections.remove(connection)
+            real_close()
+        connection.close = close
+        return connection
+
+    monkeypatch.setattr(groundwater, "db_connect", tracked_connect)
+    monkeypatch.setattr(service, "_districts", lambda _geom: [("State", "District", "State", "District")])
+    seen = []
+    def api_rows(*_args):
+        seen.append(len(open_connections))
+        return [{"stationCode": "S1", "datatypeCode": "HGZ", "dataValue": 7, "latitude": 23.25,
+                 "longitude": 77.40, "dataTime": "2023-01-15"}]
+    monkeypatch.setattr(service, "_api_rows", api_rows)
+    geom = box(77.39, 23.24, 77.41, 23.26).__geo_interface__
+    assert service.refresh(geom, 2023, 2023) == {"districts": 1, "observations_updated": 1, "failed_requests": 0}
+    assert seen == [0]
+    assert open_connections == []
+
+
+def test_refresh_retries_a_group_whose_connection_dropped(tmp_path, monkeypatch):
+    psycopg = pytest.importorskip("psycopg")
+    from terrapulse import dbconn
+
+    service = GroundwaterService(tmp_path / "groundwater.sqlite", "missing.gpkg", "missing.json",
+                                 tmp_path / "data", SimpleNamespace(version="test_grid"))
+    monkeypatch.setattr(dbconn, "RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(service, "_districts", lambda _geom: [("State", "District", "State", "District")])
+    monkeypatch.setattr(service, "_api_rows", lambda *_args: [
+        {"stationCode": "S1", "datatypeCode": "HGZ", "dataValue": 7, "latitude": 23.25, "longitude": 77.40,
+         "dataTime": "2023-01-15"}])
+    real_store, attempts = service._store_group, []
+    def store_group(db, *args):
+        attempts.append(1)
+        result = real_store(db, *args)
+        if len(attempts) == 1:   # the writes were sent, then the connection dropped before the commit
+            raise psycopg.OperationalError("server closed the connection unexpectedly")
+        return result
+    monkeypatch.setattr(service, "_store_group", store_group)
+    geom = box(77.39, 23.24, 77.41, 23.26).__geo_interface__
+    assert service.refresh(geom, 2023, 2023) == {"districts": 1, "observations_updated": 1, "failed_requests": 0}
+    assert len(attempts) == 2
+    with service.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM groundwater_monthly").fetchone()[0] == 1
+        assert db.execute("SELECT status FROM groundwater_coverage").fetchone()[0] == "complete"
+
+
 def test_qc_audit_keeps_one_row_per_station_rule_and_day(tmp_path, monkeypatch):
     from terrapulse import groundwater
 

@@ -11,10 +11,12 @@ Keep SQL portable: use ``INSERT ... ON CONFLICT``, ``IS DISTINCT FROM`` and ``CA
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 try:  # optional until DATABASE_URL is used
@@ -27,6 +29,33 @@ except ImportError:  # pragma: no cover - only without the PostgreSQL extras ins
 DB_ERRORS: tuple[type[BaseException], ...] = (sqlite3.Error,) + ((psycopg.Error,) if psycopg else ())
 WRITE_LOCK_KEY = 7_311_001      # pg_advisory_xact_lock key that serialises DB.tx() writers, like BEGIN IMMEDIATE
 SCHEMA_LOCK_KEY = 7_311_002     # serialises schema creation when the API and the worker start together
+RETRY_DELAYS = (1.0, 3.0)       # seconds before the second and third attempt after a dropped connection
+
+log = logging.getLogger(__name__)
+
+
+def connection_lost(exc: BaseException) -> bool:
+    """True when ``exc`` means the PostgreSQL connection dropped (network, server restart, a host suspending
+    an idle compute), not that the SQL failed. Client-side connection errors carry no SQLSTATE; a server that
+    drops the session reports class 08 (connection exception) or 57P (operator intervention)."""
+    if psycopg is None or not isinstance(exc, psycopg.OperationalError):
+        return False
+    state = getattr(exc, "sqlstate", None)
+    return state is None or state.startswith(("08", "57P"))
+
+
+def retry_on_lost_connection(fn, *, what: str = "database call"):
+    """Call ``fn()``; when the connection drops, call it again (up to three attempts in all). ``fn`` must open
+    its own connection and be safe to repeat: a read, or a write transaction that commits all or nothing."""
+    for attempt, delay in enumerate((*RETRY_DELAYS, None)):
+        try:
+            return fn()
+        except Exception as exc:
+            if delay is None or not connection_lost(exc):
+                raise
+            log.warning("%s lost its database connection (%s); retrying in %.0f s (attempt %d)",
+                        what, str(exc).splitlines()[0] if str(exc) else type(exc).__name__, delay, attempt + 2)
+            time.sleep(delay)
 
 
 def is_postgres(target) -> bool:
@@ -139,7 +168,11 @@ def _pool(url: str):
             # on every query, and a connection is only reused within max_idle, well before Neon suspends.
             pool = ConnectionPool(url, min_size=0, max_size=int(os.getenv("TERRAPULSE_DB_POOL_SIZE", "5")),
                                   max_idle=60, timeout=60, configure=_configure,
-                                  kwargs={"connect_timeout": 20, "application_name": "terrapulse"},
+                                  # TCP keepalives notice a connection the network or the host dropped
+                                  # silently, so a query fails fast (and is retried) instead of hanging.
+                                  kwargs={"connect_timeout": 20, "application_name": "terrapulse",
+                                          "keepalives": 1, "keepalives_idle": 30,
+                                          "keepalives_interval": 10, "keepalives_count": 3},
                                   name="terrapulse", open=True)
             _pools[url] = pool
         return pool
@@ -227,7 +260,16 @@ class Connection:
     def __exit__(self, exc_type, exc, tb):
         try:
             if self.raw is not None:
-                self.rollback() if exc_type else self.commit()
+                if not exc_type:
+                    self.commit()
+                else:
+                    try:
+                        self.rollback()
+                    except Exception as rollback_error:
+                        # The connection dropped: the server has discarded the transaction already. Let the
+                        # original error through, so callers (and retry_on_lost_connection) see what happened.
+                        if not connection_lost(rollback_error):
+                            raise
         finally:
             self.close()
         return False

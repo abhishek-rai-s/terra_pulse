@@ -22,7 +22,7 @@ from pyproj import CRS, Transformer
 import rasterio
 from shapely import transform as shapely_transform
 from shapely.geometry import Point, shape
-from .dbconn import connect as db_connect, is_postgres
+from .dbconn import connect as db_connect, is_postgres, retry_on_lost_connection
 from . import references
 from .dates import month_bounds, months_between
 from .terrain_source import Gem15Catalog, GEM15_VERTICAL_DATUM
@@ -219,11 +219,45 @@ def _write_qc_audit(db, station_id, rule, category, event_start, event_end, affe
     """Record a QC event. A repeat of the same station, rule and dates replaces the old row (and takes a new id,
     so reports keyed on the latest audit id notice the change). Delete-then-insert does what SQLite's
     INSERT OR REPLACE did, on PostgreSQL too; rows with no dates never conflict, as before."""
-    db.execute("DELETE FROM groundwater_qc_audit WHERE station_id=? AND rule=? AND event_start=? AND event_end=?",
-               (station_id, rule, event_start, event_end))
-    db.execute(f"INSERT INTO groundwater_qc_audit({_QC_AUDIT_COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-               (station_id, event_start, event_end, rule, category, affected_count, value, last_value, action, reason,
-                dt.datetime.now(dt.timezone.utc).isoformat()))
+    _write_qc_audits(db, [(station_id, rule, category, event_start, event_end, affected_count, value, last_value,
+                           action, reason)])
+
+
+def _write_qc_audits(db, events):
+    """Record many QC events (tuples in _write_qc_audit's argument order) in two batched statements. A later
+    event with the same station, rule and dates replaces an earlier one, as separate calls would."""
+    latest = {}
+    for event in events:
+        station_id, rule, _, event_start, event_end = event[:5]
+        key = (station_id, rule, event_start, event_end) if None not in (event_start, event_end) else object()
+        latest.pop(key, None)
+        latest[key] = event
+    if not latest:
+        return
+    stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+    db.executemany("DELETE FROM groundwater_qc_audit WHERE station_id=? AND rule=? AND event_start=? AND event_end=?",
+                   [(e[0], e[1], e[3], e[4]) for e in latest.values()])
+    db.executemany(f"INSERT INTO groundwater_qc_audit({_QC_AUDIT_COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   [(station_id, event_start, event_end, rule, category, affected_count, value, last_value, action,
+                     reason, stamp)
+                    for station_id, rule, category, event_start, event_end, affected_count, value, last_value, action,
+                        reason in latest.values()])
+
+
+def _many(db, sql, rows):
+    """executemany, skipped when there is nothing to write."""
+    if rows:
+        db.executemany(sql, rows)
+
+
+def _select_in(db, sql, ids, chunk=500):
+    """Run ``sql`` (with one ``{}`` for the placeholder list) over ``ids`` in chunks; return all rows."""
+    ids = list(ids)
+    rows = []
+    for offset in range(0, len(ids), chunk):
+        part = ids[offset:offset + chunk]
+        rows.extend(db.execute(sql.format(",".join("?" * len(part))), part).fetchall())
+    return rows
 
 
 class _DailyQcAudit:
@@ -242,10 +276,12 @@ class _DailyQcAudit:
             entry["count"] += 1
             entry["last"] = value
 
+    def events(self):
+        return [(station_id, rule, entry["category"], day, day, entry["count"], entry["first"], entry["last"],
+                 entry["action"], entry["reason"]) for (station_id, rule, day), entry in self.days.items()]
+
     def write(self, db):
-        for (station_id, rule, day), entry in self.days.items():
-            _write_qc_audit(db, station_id, rule, entry["category"], day, day, entry["count"], entry["first"],
-                            entry["last"], entry["action"], entry["reason"])
+        _write_qc_audits(db, self.events())
         self.days.clear()
 
 
@@ -480,184 +516,216 @@ class GroundwaterService:
             pages += 1
             report()
         report()
-        with self.connect() as db:
-            for state, district, boundary_state, boundary_district in districts:
-                for agency in ["CGWB", *AGENCIES.get(boundary_state.casefold(), [])]:
-                    if check_cancelled:
-                        check_cancelled()
-                    missing = _uncovered_ranges(db, state, district, agency, start, end)
-                    db.commit()   # end the read before the slow India-WRIS requests
-                    if not missing:
-                        done_groups += 1
-                        report()
-                        continue
-                    savepoint_open = False
-                    processed_before = processed
-                    try:
-                        batch = []
-                        for window_start, window_end in missing:
-                            args = (state, district, agency, window_start, window_end)
-                            batch.extend(self._api_rows(*args, check_cancelled, page_completed) if progress
-                                         else self._api_rows(*args, check_cancelled) if check_cancelled
-                                         else self._api_rows(*args))
-                        if check_cancelled:
-                            check_cancelled()
-                        db.execute("SAVEPOINT groundwater_refresh")
-                        savepoint_open = True
-                        station_readings = defaultdict(list)
-                        daily_audit = _DailyQcAudit()
-                        for row in batch:
-                            code = str(row.get("datatypeCode", "")).strip().upper()
-                            if code not in ("HGZ", "GGZ"):
-                                continue
-                            try:
-                                signed = float(row.get("dataValue"))
-                                lat, lon = float(row.get("latitude")), float(row.get("longitude"))
-                                well_depth = float(row.get("wellDepth")) if row.get("wellDepth") is not None else None
-                                stamp = row.get("dataTime")
-                                if isinstance(stamp, dict):
-                                    date = dt.date(int(stamp["year"]), int(stamp.get("monthValue", 1)), int(stamp.get("dayOfMonth", 1)))
-                                else:
-                                    date = dt.date.fromisoformat(str(stamp)[:10])
-                            except (TypeError, ValueError, KeyError):
-                                continue
-                            if not any(window_start <= date.isoformat() <= window_end for window_start, window_end in missing):
-                                raise ValueError(f"India-WRIS returned an observation outside the requested date ranges: {date}")
-                            if not (math.isfinite(lat) and math.isfinite(lon) and 6 <= lat <= 38 and 67 <= lon <= 98):
-                                continue
-                            station_code = str(row.get("stationCode") or "").strip()
-                            if not station_code:
-                                continue
-                            station_id = hashlib.sha1(f"{agency.strip().casefold()}|{station_code}".encode("utf-8")).hexdigest()[:20]
-                            previous = db.execute("SELECT latitude,longitude FROM groundwater_stations WHERE station_id=?", (station_id,)).fetchone()
-                            if previous is not None and (previous["latitude"] != lat or previous["longitude"] != lon):
-                                db.execute("UPDATE groundwater_monthly SET groundwater_elevation_m=NULL WHERE station_id=?", (station_id,))
-                            db.execute("""INSERT INTO groundwater_stations(station_id,station_code,station_name,agency,state,district,latitude,longitude)
-                              VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(station_id) DO UPDATE SET station_name=excluded.station_name,
-                              agency=excluded.agency,state=excluded.state,district=excluded.district,
-                              dem_elevation_m=CASE WHEN groundwater_stations.latitude IS DISTINCT FROM excluded.latitude OR groundwater_stations.longitude IS DISTINCT FROM excluded.longitude THEN NULL ELSE groundwater_stations.dem_elevation_m END,
-                              elevation_status=CASE WHEN groundwater_stations.latitude IS DISTINCT FROM excluded.latitude OR groundwater_stations.longitude IS DISTINCT FROM excluded.longitude THEN 'not_sampled' ELSE groundwater_stations.elevation_status END,
-                              latitude=excluded.latitude,longitude=excluded.longitude""",
-                              (station_id, station_code, row.get("stationName"), agency, state, district, lat, lon))
-                            # Preserve datatype convention; contradictory signs are excluded.
-                            valid_sign = (code == "GGZ" and signed < 0) or (code == "HGZ" and signed > 0)
-                            if not math.isfinite(signed) or not valid_sign or signed == -999:
-                                if math.isfinite(signed) and signed != -999 and not valid_sign:
-                                    daily_audit.add(station_id, "DATATYPE_SIGN_MISMATCH", "sign_convention_mismatch", date, signed,
-                                                    "excluded", "GGZ must be negative before conversion; HGZ must be positive.")
-                                continue
-                            value = -signed if code == "GGZ" else signed
-                            station_readings[station_id].append((date, value, code, well_depth))
-                            processed += 1
-                        invalid = defaultdict(set)
-                        for station_id, readings in station_readings.items():
-                            readings.sort(key=lambda record: record[0])
-                            values = np.asarray([record[1] for record in readings], dtype=float)
-                            station_status = db.execute(
-                                "SELECT station_status FROM groundwater_stations WHERE station_id=?", (station_id,)
-                            ).fetchone()[0]
-                            if station_status == "excluded":
-                                invalid[station_id].update(range(len(readings)))
-                                continue
-                            finite_depths = [record[3] for record in readings if record[3] is not None and math.isfinite(record[3])]
-                            if finite_depths and math.isclose(float(np.median(finite_depths)), 1.0, abs_tol=1e-6):
-                                invalid[station_id].update(range(len(readings)))
-                                db.execute("UPDATE groundwater_stations SET station_status='excluded',exclusion_reason='wellDepth=1 project rule' WHERE station_id=?", (station_id,))
-                                db.execute("UPDATE groundwater_monthly SET groundwater_elevation_m=NULL WHERE station_id=?", (station_id,))
-                                _write_qc_audit(db, station_id, "WELL_DEPTH_1", "station_exclusion", str(readings[0][0]),
-                                                str(readings[-1][0]), len(readings), None, None, "excluded", "Project-specific wellDepth=1 rule")
-                                continue
-                            db.execute("UPDATE groundwater_stations SET station_status='active',exclusion_reason=NULL WHERE station_id=?", (station_id,))
-                            profile = db.execute(
-                                "SELECT std_value,lower_3sigma,upper_3sigma FROM groundwater_qc_profiles WHERE station_id=?",
-                                (station_id,),
-                            ).fetchone()
-                            if profile is not None:
-                                std, lower, upper = profile["std_value"], profile["lower_3sigma"], profile["upper_3sigma"]
-                                if std is None or lower is None or upper is None:
-                                    raise ValueError(f"Incomplete groundwater QC profile for station {station_id}")
-                            elif len(values) >= 10:
-                                mean = float(values.mean())
-                                std = float(values.std(ddof=1))
-                                lower, upper = mean-3*std, mean+3*std
-                                db.execute("INSERT INTO groundwater_qc_profiles VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(station_id) DO UPDATE SET "
-                                           "sample_count=excluded.sample_count,mean_value=excluded.mean_value,std_value=excluded.std_value,"
-                                           "lower_3sigma=excluded.lower_3sigma,upper_3sigma=excluded.upper_3sigma,"
-                                           "profile_basis=excluded.profile_basis,updated_at=excluded.updated_at",
-                                           (station_id,len(values),mean,std,lower,upper,"station historical observations",dt.datetime.now(dt.timezone.utc).isoformat()))
-                            else:
-                                std = lower = upper = None
-                            if lower is not None and upper is not None:
-                                for index, value in enumerate(values):
-                                    if value < lower or value > upper:
-                                        invalid[station_id].add(index)
-                                        daily_audit.add(station_id, "THREE_SIGMA", "statistical_outlier", readings[index][0], float(value),
-                                                        "excluded", "Outside station-specific historical mean ± 3 standard deviations")
-                            run_value, run_start = None, 0
-                            for index, value in enumerate(values):
-                                run_start = run_start if run_value is not None and math.isclose(float(value), run_value, abs_tol=1e-9) else index
-                                if run_value is not None and math.isclose(float(value), run_value, abs_tol=1e-9):
-                                    if index-run_start+1 == 8:
-                                        _write_qc_audit(db, station_id, "REPEATED_VALUE_RUN", "plateau_review", str(readings[run_start][0]),
-                                                        str(readings[index][0]), 8, float(value), None, "flagged",
-                                                        "Repeated readings are flagged for review and retained")
-                                else:
-                                    run_value = float(value)
-                            scale = max(float(std) if profile is not None else float(np.std(values)),1e-9)
-                            for index in range(1,len(values)-1):
-                                before,current,after=values[index-1:index+2]
-                                if abs(current-before)>3*scale and abs(after-current)>3*scale and abs(after-before)<=scale:
-                                    invalid[station_id].add(index)
-                                    daily_audit.add(station_id, "JUMP_REVERSAL", "sudden_jump_reversal", readings[index][0], float(current),
-                                                    "excluded", "Isolated spike followed by immediate reversal")
-                        filtered = defaultdict(list)
-                        for station_id, readings in station_readings.items():
-                            for index, (date, value, code, _) in enumerate(readings):
-                                if index not in invalid[station_id]:
-                                    filtered[(station_id,date.strftime("%Y-%m"))].append((value,code))
-                                else:
-                                    filtered.setdefault((station_id,date.strftime("%Y-%m")), [])
-                        for station_id, readings in station_readings.items():
-                            for month in {date.strftime("%Y-%m") for date, *_ in readings}:
-                                db.execute("DELETE FROM groundwater_monthly WHERE station_id=? AND month=?", (station_id,month))
-                        for (station_id, month), values in filtered.items():
-                            if not values:
-                                continue
-                            mean = float(np.mean([value for value, _ in values]))
-                            codes = ",".join(sorted({code for _, code in values}))
-                            confidence = "low" if len(values)==1 else "moderate"
-                            db.execute("""INSERT INTO groundwater_monthly(station_id,month,groundwater_mbgl,groundwater_elevation_m,valid_observation_count,qc_status,confidence,datatype_code)
-                              VALUES(?,?,?,(SELECT CASE WHEN station_status='active' AND elevation_status='valid'
-                                AND dem_vertical_datum IN (?, ?) THEN dem_elevation_m - ? ELSE NULL END
-                                FROM groundwater_stations WHERE station_id=?),?,?,?,?)
-                              ON CONFLICT(station_id,month) DO UPDATE SET groundwater_mbgl=excluded.groundwater_mbgl,
-                              groundwater_elevation_m=excluded.groundwater_elevation_m,
-                              valid_observation_count=excluded.valid_observation_count,qc_status=excluded.qc_status,confidence=excluded.confidence,datatype_code=excluded.datatype_code""",
-                              (station_id, month, mean, GEM15_VERTICAL_DATUM, "EGM96", mean, station_id, len(values), "qc_approved", confidence, codes))
-                        daily_audit.write(db)
-                        for window_start, window_end in missing:
-                            db.execute("INSERT INTO groundwater_coverage VALUES(?,?,?,?,?,?,?) ON CONFLICT(state,district,agency,start_date,end_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",
-                                       (state,district,agency,window_start,window_end,"complete",dt.datetime.now(dt.timezone.utc).isoformat()))
-                        db.execute("RELEASE groundwater_refresh")
-                        db.commit()   # keep each finished group, also on PostgreSQL where RELEASE does not commit
-                        savepoint_open = False
-                    except GroundwaterCancelled:
-                        if savepoint_open:
-                            db.execute("ROLLBACK TO groundwater_refresh")
-                            db.execute("RELEASE groundwater_refresh")
-                        raise
-                    except Exception as exc:
-                        if savepoint_open:
-                            db.execute("ROLLBACK TO groundwater_refresh")
-                            db.execute("RELEASE groundwater_refresh")
-                        processed = processed_before
-                        failures += 1
-                        db.execute("INSERT INTO groundwater_coverage VALUES(?,?,?,?,?,?,?) ON CONFLICT(state,district,agency,start_date,end_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",
-                                   (state,district,agency,start,end,"failed: "+str(exc)[:400],dt.datetime.now(dt.timezone.utc).isoformat()))
-                        db.commit()
+        # Only short connections: none stays open across the slow India-WRIS requests (an idle connection to a
+        # distant database can be dropped), and each group's writes go in one transaction that is retried whole
+        # on a fresh connection if the connection drops.
+        for state, district, boundary_state, boundary_district in districts:
+            for agency in ["CGWB", *AGENCIES.get(boundary_state.casefold(), [])]:
+                if check_cancelled:
+                    check_cancelled()
+
+                def read_missing():
+                    with self.connect() as db:
+                        return _uncovered_ranges(db, state, district, agency, start, end)
+                missing = retry_on_lost_connection(read_missing, what="groundwater coverage read")
+                if not missing:
                     done_groups += 1
                     report()
+                    continue
+                try:
+                    batch = []
+                    for window_start, window_end in missing:
+                        args = (state, district, agency, window_start, window_end)
+                        batch.extend(self._api_rows(*args, check_cancelled, page_completed) if progress
+                                     else self._api_rows(*args, check_cancelled) if check_cancelled
+                                     else self._api_rows(*args))
+                    if check_cancelled:
+                        check_cancelled()
+
+                    def store():
+                        with self.connect() as db:
+                            return self._store_group(db, state, district, agency, missing, batch)
+                    processed += retry_on_lost_connection(store, what="groundwater refresh")
+                except GroundwaterCancelled:
+                    raise
+                except Exception as exc:
+                    failures += 1
+
+                    def record_failure():
+                        with self.connect() as db:
+                            db.execute("INSERT INTO groundwater_coverage VALUES(?,?,?,?,?,?,?) ON CONFLICT(state,district,agency,start_date,end_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",
+                                       (state,district,agency,start,end,"failed: "+str(exc)[:400],dt.datetime.now(dt.timezone.utc).isoformat()))
+                    retry_on_lost_connection(record_failure, what="groundwater coverage write")
+                done_groups += 1
+                report()
         return {"districts": len(districts), "observations_updated": processed, "failed_requests": failures}
+
+    def _store_group(self, db, state, district, agency, missing, batch):
+        """Quality-control and store one district and agency's India-WRIS rows in the open transaction; return
+        how many observations were processed. Reads and writes are batched (a handful of statements per group,
+        not several per observation), which matters when the database is a network round trip away."""
+        parsed = []
+        for row in batch:
+            code = str(row.get("datatypeCode", "")).strip().upper()
+            if code not in ("HGZ", "GGZ"):
+                continue
+            try:
+                signed = float(row.get("dataValue"))
+                lat, lon = float(row.get("latitude")), float(row.get("longitude"))
+                well_depth = float(row.get("wellDepth")) if row.get("wellDepth") is not None else None
+                stamp = row.get("dataTime")
+                if isinstance(stamp, dict):
+                    date = dt.date(int(stamp["year"]), int(stamp.get("monthValue", 1)), int(stamp.get("dayOfMonth", 1)))
+                else:
+                    date = dt.date.fromisoformat(str(stamp)[:10])
+            except (TypeError, ValueError, KeyError):
+                continue
+            if not any(window_start <= date.isoformat() <= window_end for window_start, window_end in missing):
+                raise ValueError(f"India-WRIS returned an observation outside the requested date ranges: {date}")
+            if not (math.isfinite(lat) and math.isfinite(lon) and 6 <= lat <= 38 and 67 <= lon <= 98):
+                continue
+            station_code = str(row.get("stationCode") or "").strip()
+            if not station_code:
+                continue
+            station_id = hashlib.sha1(f"{agency.strip().casefold()}|{station_code}".encode("utf-8")).hexdigest()[:20]
+            parsed.append((station_id, station_code, row.get("stationName"), code, signed, lat, lon, date, well_depth))
+
+        # Stations: the latest row of each wins, as when rows were upserted one at a time. A station whose
+        # coordinates change (against the stored row or an earlier row of this batch) loses its DEM sample
+        # and the elevations derived from it.
+        position = {row["station_id"]: (row["latitude"], row["longitude"]) for row in _select_in(
+            db, "SELECT station_id,latitude,longitude FROM groundwater_stations WHERE station_id IN ({})",
+            {item[0] for item in parsed})}
+        moved, stations = set(), {}
+        station_readings = defaultdict(list)
+        daily_audit = _DailyQcAudit()
+        processed = 0
+        for station_id, station_code, station_name, code, signed, lat, lon, date, well_depth in parsed:
+            previous = position.get(station_id)
+            if previous is not None and (previous[0] != lat or previous[1] != lon):
+                moved.add(station_id)
+            position[station_id] = (lat, lon)
+            stations[station_id] = (station_id, station_code, station_name, agency, state, district, lat, lon)
+            # Preserve datatype convention; contradictory signs are excluded.
+            valid_sign = (code == "GGZ" and signed < 0) or (code == "HGZ" and signed > 0)
+            if not math.isfinite(signed) or not valid_sign or signed == -999:
+                if math.isfinite(signed) and signed != -999 and not valid_sign:
+                    daily_audit.add(station_id, "DATATYPE_SIGN_MISMATCH", "sign_convention_mismatch", date, signed,
+                                    "excluded", "GGZ must be negative before conversion; HGZ must be positive.")
+                continue
+            value = -signed if code == "GGZ" else signed
+            station_readings[station_id].append((date, value, code, well_depth))
+            processed += 1
+        moved_ids = [(station_id,) for station_id in moved]
+        _many(db, "UPDATE groundwater_monthly SET groundwater_elevation_m=NULL WHERE station_id=?", moved_ids)
+        _many(db, """INSERT INTO groundwater_stations(station_id,station_code,station_name,agency,state,district,latitude,longitude)
+              VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(station_id) DO UPDATE SET station_name=excluded.station_name,
+              agency=excluded.agency,state=excluded.state,district=excluded.district,
+              dem_elevation_m=CASE WHEN groundwater_stations.latitude IS DISTINCT FROM excluded.latitude OR groundwater_stations.longitude IS DISTINCT FROM excluded.longitude THEN NULL ELSE groundwater_stations.dem_elevation_m END,
+              elevation_status=CASE WHEN groundwater_stations.latitude IS DISTINCT FROM excluded.latitude OR groundwater_stations.longitude IS DISTINCT FROM excluded.longitude THEN 'not_sampled' ELSE groundwater_stations.elevation_status END,
+              latitude=excluded.latitude,longitude=excluded.longitude""", list(stations.values()))
+        # Covers a station that moved and moved back within the batch, which the upsert alone cannot see.
+        _many(db, "UPDATE groundwater_stations SET dem_elevation_m=NULL,elevation_status='not_sampled' WHERE station_id=?",
+              moved_ids)
+
+        ids = list(station_readings)
+        status = {row["station_id"]: row["station_status"] for row in _select_in(
+            db, "SELECT station_id,station_status FROM groundwater_stations WHERE station_id IN ({})", ids)}
+        profiles = {row["station_id"]: row for row in _select_in(
+            db, "SELECT station_id,std_value,lower_3sigma,upper_3sigma FROM groundwater_qc_profiles WHERE station_id IN ({})",
+            ids)}
+        invalid = defaultdict(set)
+        excluded, active, new_profiles, audits = [], [], [], []
+        for station_id, readings in station_readings.items():
+            readings.sort(key=lambda record: record[0])
+            values = np.asarray([record[1] for record in readings], dtype=float)
+            if status[station_id] == "excluded":
+                invalid[station_id].update(range(len(readings)))
+                continue
+            finite_depths = [record[3] for record in readings if record[3] is not None and math.isfinite(record[3])]
+            if finite_depths and math.isclose(float(np.median(finite_depths)), 1.0, abs_tol=1e-6):
+                invalid[station_id].update(range(len(readings)))
+                excluded.append((station_id,))
+                audits.append((station_id, "WELL_DEPTH_1", "station_exclusion", str(readings[0][0]), str(readings[-1][0]),
+                               len(readings), None, None, "excluded", "Project-specific wellDepth=1 rule"))
+                continue
+            active.append((station_id,))
+            profile = profiles.get(station_id)
+            if profile is not None:
+                std, lower, upper = profile["std_value"], profile["lower_3sigma"], profile["upper_3sigma"]
+                if std is None or lower is None or upper is None:
+                    raise ValueError(f"Incomplete groundwater QC profile for station {station_id}")
+            elif len(values) >= 10:
+                mean = float(values.mean())
+                std = float(values.std(ddof=1))
+                lower, upper = mean-3*std, mean+3*std
+                new_profiles.append((station_id,len(values),mean,std,lower,upper,"station historical observations",
+                                     dt.datetime.now(dt.timezone.utc).isoformat()))
+            else:
+                std = lower = upper = None
+            if lower is not None and upper is not None:
+                for index, value in enumerate(values):
+                    if value < lower or value > upper:
+                        invalid[station_id].add(index)
+                        daily_audit.add(station_id, "THREE_SIGMA", "statistical_outlier", readings[index][0], float(value),
+                                        "excluded", "Outside station-specific historical mean ± 3 standard deviations")
+            run_value, run_start = None, 0
+            for index, value in enumerate(values):
+                run_start = run_start if run_value is not None and math.isclose(float(value), run_value, abs_tol=1e-9) else index
+                if run_value is not None and math.isclose(float(value), run_value, abs_tol=1e-9):
+                    if index-run_start+1 == 8:
+                        audits.append((station_id, "REPEATED_VALUE_RUN", "plateau_review", str(readings[run_start][0]),
+                                       str(readings[index][0]), 8, float(value), None, "flagged",
+                                       "Repeated readings are flagged for review and retained"))
+                else:
+                    run_value = float(value)
+            scale = max(float(std) if profile is not None else float(np.std(values)),1e-9)
+            for index in range(1,len(values)-1):
+                before,current,after=values[index-1:index+2]
+                if abs(current-before)>3*scale and abs(after-current)>3*scale and abs(after-before)<=scale:
+                    invalid[station_id].add(index)
+                    daily_audit.add(station_id, "JUMP_REVERSAL", "sudden_jump_reversal", readings[index][0], float(current),
+                                    "excluded", "Isolated spike followed by immediate reversal")
+        # Station status first: the monthly insert below reads it.
+        _many(db, "UPDATE groundwater_stations SET station_status='excluded',exclusion_reason='wellDepth=1 project rule' WHERE station_id=?", excluded)
+        _many(db, "UPDATE groundwater_monthly SET groundwater_elevation_m=NULL WHERE station_id=?", excluded)
+        _many(db, "UPDATE groundwater_stations SET station_status='active',exclusion_reason=NULL WHERE station_id=?", active)
+        _many(db, "INSERT INTO groundwater_qc_profiles VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(station_id) DO UPDATE SET "
+                  "sample_count=excluded.sample_count,mean_value=excluded.mean_value,std_value=excluded.std_value,"
+                  "lower_3sigma=excluded.lower_3sigma,upper_3sigma=excluded.upper_3sigma,"
+                  "profile_basis=excluded.profile_basis,updated_at=excluded.updated_at", new_profiles)
+        filtered = defaultdict(list)
+        for station_id, readings in station_readings.items():
+            for index, (date, value, code, _) in enumerate(readings):
+                if index not in invalid[station_id]:
+                    filtered[(station_id,date.strftime("%Y-%m"))].append((value,code))
+                else:
+                    filtered.setdefault((station_id,date.strftime("%Y-%m")), [])
+        _many(db, "DELETE FROM groundwater_monthly WHERE station_id=? AND month=?",
+              [(station_id, month) for station_id, readings in station_readings.items()
+               for month in sorted({date.strftime("%Y-%m") for date, *_ in readings})])
+        monthly = []
+        for (station_id, month), values in filtered.items():
+            if not values:
+                continue
+            mean = float(np.mean([value for value, _ in values]))
+            codes = ",".join(sorted({code for _, code in values}))
+            confidence = "low" if len(values)==1 else "moderate"
+            monthly.append((station_id, month, mean, GEM15_VERTICAL_DATUM, "EGM96", mean, station_id, len(values),
+                            "qc_approved", confidence, codes))
+        _many(db, """INSERT INTO groundwater_monthly(station_id,month,groundwater_mbgl,groundwater_elevation_m,valid_observation_count,qc_status,confidence,datatype_code)
+              VALUES(?,?,?,(SELECT CASE WHEN station_status='active' AND elevation_status='valid'
+                AND dem_vertical_datum IN (?, ?) THEN dem_elevation_m - ? ELSE NULL END
+                FROM groundwater_stations WHERE station_id=?),?,?,?,?)
+              ON CONFLICT(station_id,month) DO UPDATE SET groundwater_mbgl=excluded.groundwater_mbgl,
+              groundwater_elevation_m=excluded.groundwater_elevation_m,
+              valid_observation_count=excluded.valid_observation_count,qc_status=excluded.qc_status,confidence=excluded.confidence,datatype_code=excluded.datatype_code""",
+              monthly)
+        _write_qc_audits(db, audits + daily_audit.events())
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+        _many(db, "INSERT INTO groundwater_coverage VALUES(?,?,?,?,?,?,?) ON CONFLICT(state,district,agency,start_date,end_date) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at",
+              [(state,district,agency,window_start,window_end,"complete",stamp) for window_start, window_end in missing])
+        return processed
 
     def sample_dem(self, geometry=None, check_cancelled=None):
         self._require_processing_version()

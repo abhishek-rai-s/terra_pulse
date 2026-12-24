@@ -168,17 +168,32 @@ class DB:
     @contextmanager
     def tx(self):
         """One write transaction at a time, as SQLite's BEGIN IMMEDIATE gives (an advisory lock on PostgreSQL)."""
+        c = dbconn.retry_on_lost_connection(self._begin_write, what="write transaction")
+        try:
+            yield c; c.commit()
+        except BaseException:
+            try: c.rollback()
+            except dbconn.DB_ERRORS:
+                if c.sqlite: raise
+                # The connection itself dropped: the server has already discarded the transaction.
+            raise
+        finally: c.close()
+    def _begin_write(self):
+        # Opening the transaction is the step a stale pooled connection fails on, before any write is sent,
+        # so tx() can safely retry it on a fresh connection.
         c = self.conn()
         try:
             if c.sqlite: c.execute("BEGIN IMMEDIATE")
             else: c.lock(dbconn.WRITE_LOCK_KEY)
-            yield c; c.commit()
-        except BaseException: c.rollback(); raise
-        finally: c.close()
+            return c
+        except BaseException:
+            c.close(); raise
     def q(self, sql, args=()):
-        c = self.conn(autocommit=True)
-        try: return [dict(r) for r in c.execute(sql, args).fetchall()]
-        finally: c.close()
+        def read():
+            c = self.conn(autocommit=True)
+            try: return [dict(r) for r in c.execute(sql, args).fetchall()]
+            finally: c.close()
+        return dbconn.retry_on_lost_connection(read, what="query")
     def wake_worker(self):
         if self.wake_path is None: return
         try: self.wake_path.write_text(str(time.time_ns()), encoding="ascii")
