@@ -114,6 +114,8 @@ precipitation_grid_spacing_degrees = 0.25
 temperature_grid_spacing_degrees = 0.1
 request_timeout_seconds = 60
 max_locations_per_request = 20
+daily_retention_months = 3        # keep daily rows only for the latest 3 months (this one included); older months
+                                  # live on as monthly summaries. Part-months of older periods are fetched again. 0 = keep all
 
 [export]
 include_monthly_rasters = false   # true: vegetation and water downloads also get one class GeoTIFF per month (monthly CSVs are always included)

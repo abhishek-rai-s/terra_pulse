@@ -16,6 +16,7 @@ class OpenMeteoConfig:
     timeout_seconds: int = 60
     max_locations_per_request: int = 20
     api_key: str | None = None
+    daily_retention_months: int = 0   # 0 keeps every daily row; N keeps the latest N months (monthly summaries stay)
 
     @classmethod
     def from_settings(cls, settings: dict) -> "OpenMeteoConfig":
@@ -30,4 +31,5 @@ class OpenMeteoConfig:
             timeout_seconds=int(settings.get("request_timeout_seconds", 60)),
             max_locations_per_request=max(1, min(50, int(settings.get("max_locations_per_request", 20)))),
             api_key=os.getenv("OPEN_METEO_API_KEY") or None,
+            daily_retention_months=max(0, int(settings.get("daily_retention_months", 0))),
         )
