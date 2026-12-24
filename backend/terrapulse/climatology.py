@@ -4,6 +4,7 @@ from __future__ import annotations
 import calendar
 from contextlib import contextmanager
 import json
+import logging
 import math
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -19,6 +20,8 @@ from shapely.ops import transform as transform_geometry
 from .climate_config import OpenMeteoConfig
 from . import references
 from .dbconn import connect, is_postgres
+
+log = logging.getLogger(__name__)
 
 _OPEN_METEO = references.entry("open_meteo")
 SOURCE_NAME = _OPEN_METEO["name"]
@@ -83,6 +86,11 @@ def _month_periods(start: date, end: date):
         cursor = date(cursor.year + (cursor.month == 12), 1 if cursor.month == 12 else cursor.month + 1, 1)
 
 
+def _shift_month(day: date, months: int) -> date:
+    """First day of the month ``months`` after (or, if negative, before) ``day``'s month."""
+    index = day.year * 12 + day.month - 1 + months
+    return date(index // 12, index % 12 + 1, 1)
+
 def _month_bounds(period: str) -> tuple[date, date]:
     year, month = map(int, period.split("-"))
     return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
@@ -116,6 +124,7 @@ class OpenMeteoService:
         self.grid_spacing_degrees = grid_spacing_degrees or (config.temperature_grid_spacing_degrees if self.model == "era5_land" else config.precipitation_grid_spacing_degrees)
         self.resolution_degrees, self.resolution_km, self.model_version = MODEL_SPECS[self.model]
         self.processing_version = f"{self.model_version}:monthly-v2"
+        self._pruned_on: date | None = None
         self._initialize()
 
     @contextmanager
@@ -291,9 +300,28 @@ class OpenMeteoService:
             time.sleep(2 ** attempt)
         raise RuntimeError(last_error or "Open-Meteo request failed")
 
-    def _download_missing(self, cells: list[dict], start: date, end: date):
+    def _retention_cutoff(self) -> date | None:
+        """Daily rows before this day may be pruned (None: daily rows are kept forever)."""
+        months = self.config.daily_retention_months
+        return _shift_month(self._latest_date(), -(months - 1)) if months else None
+
+    def _download_missing(self, cells: list[dict], start: date, end: date, daily_months: frozenset[str] = frozenset()):
+        """Fetch the days in [start, end] that are not cached. With daily retention, a month older than the
+        retention window that already has its monthly summary counts as cached (its days were pruned on purpose),
+        unless it is in ``daily_months``: a part-month of the request, which is computed from days."""
         requests_soil = any(variable in SOIL_MOISTURE_VARIABLES for variable in self.variables)
         daily_fields = [DAILY_FIELDS[variable] for variable in self.variables]
+        cutoff = self._retention_cutoff()
+        summarized: set[tuple[str, str]] = set()
+        if cutoff is not None and start < cutoff:
+            marks = ",".join("?" for _ in cells)
+            with self._connect() as db:
+                summarized = {(row["cell_id"], row["month"]) for row in db.execute(
+                    f"SELECT cell_id,month FROM openmeteo_monthly WHERE cell_id IN ({marks}) AND month BETWEEN ? AND ? "
+                    "AND month < ? AND processing_version=? AND soil_moisture_processed=1",
+                    (*[cell["cell_id"] for cell in cells], start.strftime("%Y-%m"), end.strftime("%Y-%m"),
+                     cutoff.strftime("%Y-%m"), self.processing_version))
+                    if row["month"] not in daily_months}
         for year in range(start.year, end.year + 1):
             year_start, year_end = max(start, date(year, 1, 1)), min(end, date(year, 12, 31))
             missing_by_span: dict[tuple[date, date], list[dict]] = {}
@@ -305,6 +333,11 @@ class OpenMeteoService:
                         (cell["cell_id"], year_start.isoformat(), year_end.isoformat()))
                     cached = {row["observed_on"] for row in rows
                               if not requests_soil or row["soil_moisture_fetched"]}
+                    for period in _month_periods(year_start, year_end):
+                        if (cell["cell_id"], period) in summarized:
+                            first, last = _month_bounds(period)
+                            cached.update((first + timedelta(days=offset)).isoformat()
+                                          for offset in range((last - first).days + 1))
                     for span_start, span_end in _missing_spans(year_start, year_end, cached):
                         missing_by_span.setdefault((span_start, span_end), []).append(cell)
             for (span_start, span_end), missing_cells in sorted(missing_by_span.items()):
@@ -445,6 +478,23 @@ class OpenMeteoService:
                 f"ON CONFLICT(cell_id,month) DO UPDATE SET {updates}",
                 rows)
 
+    def _prune_daily(self):
+        """Delete this dataset's daily rows older than the retention window whose month is already summarised
+        (at most once a day per process). Monthly summaries are never deleted."""
+        cutoff = self._retention_cutoff()
+        today = date.today()
+        if cutoff is None or self._pruned_on == today:
+            return
+        with self._connect() as db:
+            deleted = db.execute(
+                "DELETE FROM openmeteo_daily WHERE observed_on < ? AND EXISTS (SELECT 1 FROM openmeteo_monthly m "
+                "WHERE m.cell_id=openmeteo_daily.cell_id AND m.month=substr(openmeteo_daily.observed_on,1,7) "
+                "AND m.processing_version=? AND m.soil_moisture_processed=1)",
+                (cutoff.isoformat(), self.processing_version)).rowcount
+        self._pruned_on = today
+        if deleted:
+            log.info("Open-Meteo %s: pruned %d daily rows before %s (monthly summaries kept)", self.model, deleted, cutoff)
+
     def query(self, geometry: dict, start_date: str, end_date: str, selected_month: str | None = None) -> dict:
         try:
             start = date.fromisoformat(start_date)
@@ -479,7 +529,12 @@ class OpenMeteoService:
         if start <= effective_end:
             cache_start = date(start.year, start.month, 1)
             cache_end = min(_month_bounds(end.strftime("%Y-%m"))[1], available_through)
-            self._download_missing(cells, cache_start, cache_end)
+            # Part-months at either end of the request are computed from days, so they need their days even when
+            # older than the daily retention window.
+            daily_months = frozenset(period for period in _month_periods(start, effective_end)
+                                     if max(_month_bounds(period)[0], start) != _month_bounds(period)[0]
+                                     or min(_month_bounds(period)[1], end, effective_end) != _month_bounds(period)[1])
+            self._download_missing(cells, cache_start, cache_end, daily_months)
             self._ensure_monthly_cache(cells, cache_start, cache_end)
         monthly_by_cell: dict[str, dict[str, dict]] = {cell["cell_id"]: {} for cell in cells}
         if start <= effective_end:
@@ -740,6 +795,13 @@ class OpenMeteoService:
         with self._connect() as db:
             latest_row = db.execute("SELECT MAX(observed_on) FROM openmeteo_daily WHERE observed_on BETWEEN ? AND ?",
                                     (start.isoformat(), effective_end.isoformat())).fetchone() if start <= effective_end else (None,)
+        if latest_row[0] is None:
+            # The period's days may have been pruned (daily retention): its newest monthly summary says the same.
+            summarized = [month for months in monthly_by_cell.values() for month, series in months.items()
+                          if any(series[key] for key in ("rain", "mean", "max", "min"))]
+            if summarized:
+                latest_row = (min(_month_bounds(max(summarized))[1], effective_end).isoformat(),)
+        self._prune_daily()
         return {
             "parameter": "climate", "unit": "mm, °C", "start_date": start.isoformat(), "end_date": end.isoformat(),
             "monthly": monthly, "annual": annual, "monthly_climatology": monthly_climatology,

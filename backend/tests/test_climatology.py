@@ -64,6 +64,38 @@ def test_daily_values_aggregate_to_month_and_cache_is_reused(tmp_path, monkeypat
     assert len(calls) == 1
 
 
+def test_daily_retention_keeps_recent_days_and_serves_old_months_from_summaries(tmp_path, monkeypatch):
+    climate = OpenMeteoService(tmp_path / "climate.sqlite", tmp_path, (67, 5, 99, 37),
+                               OpenMeteoConfig(daily_retention_months=3))
+    calls = []
+    monkeypatch.setattr(climate, "_latest_date", lambda: date(2025, 6, 30))
+    monkeypatch.setattr(climate, "_request", lambda cells, start, end: calls.append((start, end)) or fake_weather(cells, start, end))
+    geom = mapping(box(77.18, 28.48, 77.32, 28.60))
+
+    def daily_days():
+        with sqlite3.connect(tmp_path / "climate.sqlite") as db:
+            return db.execute("SELECT MIN(observed_on), MAX(observed_on) FROM openmeteo_daily").fetchone()
+
+    first = climate.query(geom, "2025-01-01", "2025-06-30")
+    assert calls == [(date(2025, 1, 1), date(2025, 6, 30))]
+    assert daily_days() == ("2025-04-01", "2025-06-30")   # Jan–Mar pruned, Apr–Jun kept
+
+    calls.clear()
+    again = climate.query(geom, "2025-01-01", "2025-06-30")
+    assert calls == []                                    # pruned months come from their monthly summaries
+    assert again["monthly"] == first["monthly"]
+
+    old_only = climate.query(geom, "2025-02-01", "2025-02-28")
+    assert calls == []
+    assert old_only["monthly"][0]["precipitation_mm"] == first["monthly"][1]["precipitation_mm"]
+    assert old_only["summary"]["latest_data"] == "2025-02-28"
+
+    part = climate.query(geom, "2025-01-10", "2025-01-20")
+    assert calls == [(date(2025, 1, 1), date(2025, 1, 31))]   # a part-month needs its days back
+    assert part["monthly"][0]["precipitation_mm"] == pytest.approx(sum(range(10, 21)))
+    assert climate.query(geom, "2025-01-01", "2025-06-30")["monthly"] == first["monthly"]
+
+
 def test_existing_sqlite_weather_cache_migrates_without_losing_climate_values(tmp_path):
     db_path = tmp_path / "legacy-climate.sqlite"
     with sqlite3.connect(db_path) as db:
